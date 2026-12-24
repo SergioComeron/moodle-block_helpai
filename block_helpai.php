@@ -43,6 +43,8 @@ class block_helpai extends block_base {
      * @return stdClass The block content.
      */
     public function get_content() {
+        global $USER;
+
         if ($this->content !== null) {
             return $this->content;
         }
@@ -63,16 +65,19 @@ class block_helpai extends block_base {
         // Get courseid from context.
         $courseid = $context->instanceid;
 
-        // Initialize JavaScript modules.
-        $this->page->requires->js_call_amd('block_helpai/chat', 'init', [[
+        $jsconfig = [
             'courseid' => (int)$courseid,
             'contextid' => (int)$this->context->id,
-        ]]);
+            'blockinstanceid' => (int)$this->instance->id,
+            'userid' => (int)$USER->id,
+            'requirepolicy' => \block_helpai\ai_handler::uses_core_ai(),
+        ];
+        $this->page->requires->strings_for_js(['aiusernotaccepted'], 'block_helpai');
 
-        $this->page->requires->js_call_amd('block_helpai/schemas', 'init', [[
-            'courseid' => (int)$courseid,
-            'contextid' => (int)$this->context->id,
-        ]]);
+        // Initialize JavaScript modules.
+        $this->page->requires->js_call_amd('block_helpai/chat', 'init', [$jsconfig]);
+
+        $this->page->requires->js_call_amd('block_helpai/schemas', 'init', [$jsconfig]);
 
         // Build the tabbed interface.
         $this->content->text = $this->get_tabbed_interface();

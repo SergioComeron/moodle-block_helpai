@@ -30,6 +30,7 @@ use core_external\external_value;
 use core_external\external_single_structure;
 use core_external\external_multiple_structure;
 use block_helpai\ai_handler;
+use block_helpai\core_ai_client;
 use block_helpai\question_log;
 
 /**
@@ -45,6 +46,12 @@ class process_question extends external_api {
         return new external_function_parameters([
             'courseid' => new external_value(PARAM_INT, 'Course ID'),
             'question' => new external_value(PARAM_TEXT, 'User question'),
+            'blockinstanceid' => new external_value(
+                PARAM_INT,
+                'HelpAI block instance ID',
+                VALUE_DEFAULT,
+                0
+            ),
         ]);
     }
 
@@ -53,21 +60,32 @@ class process_question extends external_api {
      *
      * @param int $courseid Course ID.
      * @param string $question User question.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return array Response data.
      */
-    public static function execute($courseid, $question) {
+    public static function execute($courseid, $question, $blockinstanceid = 0) {
         global $USER, $DB;
 
         // Validate parameters. Do not log the question text.
         $params = self::validate_parameters(self::execute_parameters(), [
             'courseid' => $courseid,
             'question' => $question,
+            'blockinstanceid' => $blockinstanceid,
         ]);
 
         // Check capabilities.
         $context = \context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('block/helpai:askquestion', $context);
+
+        // Ask for Moodle's AI policy before storing history or calling core_ai.
+        if (ai_handler::uses_core_ai() && core_ai_client::policy_required_and_missing((int)$USER->id)) {
+            return [
+                'success' => false,
+                'message' => get_string('aiusernotaccepted', 'block_helpai'),
+                'pdfs' => [],
+            ];
+        }
 
         // Enforce the student daily cap before calling the AI provider.
         if (question_log::has_reached_daily_limit($USER->id, $params['courseid'], $context)) {
@@ -98,7 +116,13 @@ class process_question extends external_api {
         $DB->insert_record('block_helpai_history', $userhistory);
 
         // Process the question.
-        $result = ai_handler::process_question($params['question'], $params['courseid'], $USER->id);
+        $result = ai_handler::process_question(
+            $params['question'],
+            $params['courseid'],
+            $USER->id,
+            false,
+            (int)$params['blockinstanceid']
+        );
 
         // Ensure required fields are present and properly typed.
         if (!isset($result['success'])) {

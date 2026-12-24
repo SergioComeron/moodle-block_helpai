@@ -47,6 +47,7 @@ $string['aierror'] = 'Error processing AI request';
 // PDF processing.
 $string['nopdfs'] = 'No PDF documents found in this course.';
 $string['pdftextnotavailable'] = 'PDF text content is not available.';
+$string['nopdftextreadable'] = 'No readable text could be extracted from the selected course PDFs.';
 $string['pdftoolnotavailable'] = 'PDF text extraction tool is not available on this server.';
 
 // Search.

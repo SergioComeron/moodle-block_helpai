@@ -86,6 +86,7 @@ final class core_ai_client_test extends \advanced_testcase {
      */
     public function test_generate_text_uses_test_handler(): void {
         $this->resetAfterTest();
+        \core_ai\manager::user_policy_accepted(2, \context_system::instance()->id);
         core_ai_client::set_test_handler(function (int $contextid, int $userid, string $prompttext) {
             $this->assertSame('Hello tutor', $prompttext);
             $this->assertGreaterThan(0, $contextid);
@@ -107,6 +108,8 @@ final class core_ai_client_test extends \advanced_testcase {
      * Empty generated text is treated as an invalid provider response.
      */
     public function test_generate_text_rejects_empty_handler_response(): void {
+        $this->resetAfterTest();
+        \core_ai\manager::user_policy_accepted(2, \context_system::instance()->id);
         core_ai_client::set_test_handler(function () {
             return ['success' => true, 'response' => ''];
         });
@@ -119,6 +122,8 @@ final class core_ai_client_test extends \advanced_testcase {
      * Handler failures keep the supplied error message.
      */
     public function test_generate_text_handler_error(): void {
+        $this->resetAfterTest();
+        \core_ai\manager::user_policy_accepted(2, \context_system::instance()->id);
         core_ai_client::set_test_handler(function () {
             return ['success' => false, 'message' => 'Provider refused the request'];
         });
@@ -140,5 +145,48 @@ final class core_ai_client_test extends \advanced_testcase {
         );
         $this->assertFalse($result['success']);
         $this->assertNotEmpty($result['message']);
+    }
+
+    /**
+     * A user who has not accepted the AI policy cannot generate text.
+     */
+    public function test_generate_text_requires_policy_acceptance(): void {
+        $this->resetAfterTest();
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+        core_ai_client::set_test_handler(function () {
+            return ['success' => true, 'response' => 'Should not be called'];
+        });
+
+        $result = core_ai_client::generate_text(
+            \context_system::instance()->id,
+            (int)$user->id,
+            'Question'
+        );
+        $this->assertFalse($result['success']);
+        $this->assertSame(get_string('aiusernotaccepted', 'block_helpai'), $result['message']);
+    }
+
+    /**
+     * Generate text is refused when AI tools are disabled in the course.
+     */
+    public function test_generate_text_respects_disabled_course_ai(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course();
+        $DB->set_field('course', 'enableaitools', 0, ['id' => $course->id]);
+        \core_ai\manager::user_policy_accepted(2, \context_course::instance($course->id)->id);
+        core_ai_client::set_test_handler(function () {
+            return ['success' => true, 'response' => 'Should not be called'];
+        });
+
+        $result = core_ai_client::generate_text(
+            \context_course::instance($course->id)->id,
+            2,
+            'Question'
+        );
+        $this->assertFalse($result['success']);
+        $this->assertSame(get_string('aicontextdisabled', 'block_helpai'), $result['message']);
     }
 }

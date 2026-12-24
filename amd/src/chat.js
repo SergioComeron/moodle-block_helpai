@@ -23,18 +23,26 @@
 
 import Ajax from 'core/ajax';
 import Notification from 'core/notification';
+import Policy from 'core_ai/policy';
+import PolicyModal from 'core_ai/policymodal';
+import CustomEvents from 'core/custom_interaction_events';
+import ModalEvents from 'core/modal_events';
 
 let courseid = 0;
-let contextid = 0;
+let blockinstanceid = 0;
+let userid = 0;
+let requirepolicy = false;
 
 /**
  * Initialize the chat interface.
  *
- * @param {Object} config Configuration object with courseid and contextid
+ * @param {Object} config Configuration object with courseid, contextid, blockinstanceid, userid and requirepolicy
  */
 export const init = (config) => {
     courseid = parseInt(config.courseid, 10);
-    contextid = parseInt(config.contextid, 10);
+    blockinstanceid = parseInt(config.blockinstanceid, 10) || 0;
+    userid = parseInt(config.userid, 10) || 0;
+    requirepolicy = Boolean(config.requirepolicy);
 
     const sendButton = document.getElementById('block-helpai-send');
     const input = document.getElementById('block-helpai-input');
@@ -77,13 +85,55 @@ export const init = (config) => {
 };
 
 /**
- * Send a message to the AI.
+ * Ask the student to accept Moodle's AI usage policy when required.
+ *
+ * @return {Promise<boolean>} True when the request may continue.
  */
-const sendMessage = () => {
+const ensurePolicyAccepted = async() => {
+    if (!requirepolicy) {
+        return true;
+    }
+    if (await Policy.getPolicyStatus(userid)) {
+        return true;
+    }
+
+    return new Promise((resolve) => {
+        PolicyModal.create().then((policyModal) => {
+            let accepted = false;
+            policyModal.getModal().on(CustomEvents.events.activate, policyModal.getActionSelector('save'), () => {
+                accepted = true;
+            });
+            policyModal.getRoot().on(ModalEvents.hidden, async() => {
+                if (!accepted) {
+                    resolve(false);
+                    return;
+                }
+                resolve(await Policy.getPolicyStatus(userid));
+            });
+            return true;
+        }).catch((error) => {
+            Notification.exception(error);
+            resolve(false);
+        });
+    });
+};
+
+/**
+ * Send a message to the AI.
+ *
+ * @param {string|null} pendingquestion Question to send after policy acceptance.
+ */
+const sendMessage = async(pendingquestion = null) => {
     const input = document.getElementById('block-helpai-input');
-    const question = input.value.trim();
+    const question = pendingquestion !== null ? pendingquestion : input.value.trim();
 
     if (!question) {
+        return;
+    }
+
+    const policyok = await ensurePolicyAccepted();
+    if (!policyok) {
+        addMessage(M.util.get_string('aiusernotaccepted', 'block_helpai'), 'error');
         return;
     }
 
@@ -102,6 +152,7 @@ const sendMessage = () => {
         args: {
             courseid: courseid,
             question: question,
+            blockinstanceid: blockinstanceid,
         },
     }])[0].then((response) => {
         removeLoadingMessage();
@@ -113,6 +164,8 @@ const sendMessage = () => {
             if (response.pdfs && response.pdfs.length > 0) {
                 addPdfLinks(response.pdfs);
             }
+        } else if (response.message === M.util.get_string('aiusernotaccepted', 'block_helpai')) {
+            sendMessage(question);
         } else {
             addMessage(response.message, 'error');
         }

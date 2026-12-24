@@ -23,18 +23,24 @@
 
 import Ajax from 'core/ajax';
 import Notification from 'core/notification';
+import Policy from 'core_ai/policy';
+import PolicyModal from 'core_ai/policymodal';
+import CustomEvents from 'core/custom_interaction_events';
+import ModalEvents from 'core/modal_events';
 
 let courseid = 0;
-let contextid = 0;
+let userid = 0;
+let requirepolicy = false;
 
 /**
  * Initialize the schemas interface.
  *
- * @param {Object} config Configuration object with courseid and contextid
+ * @param {Object} config Configuration object with courseid, contextid, userid and requirepolicy
  */
 export const init = (config) => {
     courseid = parseInt(config.courseid, 10);
-    contextid = parseInt(config.contextid, 10);
+    userid = parseInt(config.userid, 10) || 0;
+    requirepolicy = Boolean(config.requirepolicy);
 
     // Set up tab switching.
     setupTabSwitching();
@@ -183,12 +189,55 @@ const renderPdfsList = (pdfs) => {
 };
 
 /**
+ * Ask the student to accept Moodle's AI usage policy when required.
+ *
+ * @return {Promise<boolean>} True when the request may continue.
+ */
+const ensurePolicyAccepted = async() => {
+    if (!requirepolicy) {
+        return true;
+    }
+    if (await Policy.getPolicyStatus(userid)) {
+        return true;
+    }
+
+    return new Promise((resolve) => {
+        PolicyModal.create().then((policyModal) => {
+            let accepted = false;
+            policyModal.getModal().on(CustomEvents.events.activate, policyModal.getActionSelector('save'), () => {
+                accepted = true;
+            });
+            policyModal.getRoot().on(ModalEvents.hidden, async() => {
+                if (!accepted) {
+                    resolve(false);
+                    return;
+                }
+                resolve(await Policy.getPolicyStatus(userid));
+            });
+            return true;
+        }).catch((error) => {
+            Notification.exception(error);
+            resolve(false);
+        });
+    });
+};
+
+/**
  * Generate a schema for a PDF.
  *
  * @param {number} cmid Course module ID
  * @param {string} pdfname PDF name
  */
-const generateSchema = (cmid, pdfname) => {
+const generateSchema = async(cmid, pdfname) => {
+    const policyok = await ensurePolicyAccepted();
+    if (!policyok) {
+        Notification.addNotification({
+            message: M.util.get_string('aiusernotaccepted', 'block_helpai'),
+            type: 'error',
+        });
+        return;
+    }
+
     const listContainer = document.getElementById('block-helpai-schemas-list');
 
     // Show loading indicator.

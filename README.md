@@ -3,7 +3,7 @@
 A Moodle 4.5–5.3 block (`block_helpai`) that lets students ask questions about the PDF resources in **this course**. Text generation goes through Moodle's native AI subsystem (`core_ai` / `generate_text`), so the site uses whichever provider the administrator configured — for example `aiprovider_xai` (Grok). A legacy OpenAI API key remains available only as a fallback when `core_ai` has no generate-text provider. There is no author-side billing, licence server, Stripe integration, or phone-home.
 
 **Owner:** Sergio Comerón  
-**Release:** 1.6.0 (MATURITY_BETA)
+**Release:** 1.6.1 (MATURITY_BETA)
 
 ---
 
@@ -13,7 +13,7 @@ HelpAI calls `\core_ai\manager::process_action()` with a `generate_text` action.
 
 - No separate HelpAI API key is required when `core_ai` is enabled and a generate-text provider is configured.
 - If `core_ai` is missing, disabled, or has no provider, HelpAI returns a clear error unless a legacy OpenAI key is set.
-- Users must accept Moodle's AI usage policy. Course-level AI tool switches are honoured on Moodle 5.0+.
+- Users must accept Moodle's AI usage policy. HelpAI opens Moodle's standard AI policy dialogue when needed. Course-level AI tool switches are honoured on Moodle 5.1+.
 
 ## Legacy OpenAI key (fallback)
 

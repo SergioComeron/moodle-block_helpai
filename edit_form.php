@@ -21,14 +21,6 @@
  * @copyright  2025–2026 Sergio Comerón
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-
-/**
- * Form for editing HelpAI block instances.
- *
- * @package    block_helpai
- * @copyright  2025–2026 Sergio Comerón
- * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- */
 class block_helpai_edit_form extends block_edit_form {
     /**
      * Instance settings.

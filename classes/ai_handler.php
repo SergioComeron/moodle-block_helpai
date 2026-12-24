@@ -85,12 +85,14 @@ class ai_handler {
      * default is used.
      *
      * @param int $courseid Course ID, or 0 for the plugin default only.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return bool
      */
-    public static function is_socratic_enabled($courseid = 0): bool {
+    public static function is_socratic_enabled($courseid = 0, $blockinstanceid = 0): bool {
         $courseid = (int)$courseid;
-        if ($courseid > 0) {
-            $instancevalue = self::get_instance_socratic_setting($courseid);
+        $blockinstanceid = (int)$blockinstanceid;
+        if ($courseid > 0 || $blockinstanceid > 0) {
+            $instancevalue = self::get_instance_socratic_setting($courseid, $blockinstanceid);
             if ($instancevalue === '1' || $instancevalue === 1 || $instancevalue === true) {
                 return true;
             }
@@ -108,9 +110,10 @@ class ai_handler {
      * @param int $courseid Course ID.
      * @param int $userid User ID.
      * @param bool $forceai Force AI usage even if local search works.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return array Response with PDF reference.
      */
-    public static function process_question($question, $courseid, $userid, $forceai = false) {
+    public static function process_question($question, $courseid, $userid, $forceai = false, $blockinstanceid = 0) {
         try {
             if (!self::is_ai_configured()) {
                 return [
@@ -119,6 +122,16 @@ class ai_handler {
                     'aiused' => false,
                     'outcome' => question_log::OUTCOME_ERROR,
                 ];
+            }
+
+            if (self::uses_core_ai()) {
+                $context = \context_course::instance((int)$courseid);
+                $gate = core_ai_client::request_gate((int)$context->id, (int)$userid);
+                if ($gate !== null) {
+                    $gate['aiused'] = false;
+                    $gate['outcome'] = question_log::OUTCOME_ERROR;
+                    return $gate;
+                }
             }
 
             // Get search mode setting.
@@ -146,7 +159,7 @@ class ai_handler {
             }
 
             // Use AI (either AI-only mode or hybrid fallback).
-            return self::process_with_ai($question, $courseid, $userid);
+            return self::process_with_ai($question, $courseid, $userid, (int)$blockinstanceid);
         } catch (\Exception $e) {
             return [
                 'success' => false,
@@ -185,9 +198,10 @@ class ai_handler {
      * @param string $question User's question.
      * @param int $courseid Course ID.
      * @param int $userid User ID.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return array Response with PDF reference.
      */
-    private static function process_with_ai($question, $courseid, $userid) {
+    private static function process_with_ai($question, $courseid, $userid, $blockinstanceid = 0) {
         // Only PDFs this user is allowed to see in this course.
         $pdfs = pdf_processor::get_course_pdfs($courseid, $userid);
 
@@ -202,17 +216,17 @@ class ai_handler {
 
         // Core_ai generate_text accepts a single text prompt, so send extracted text.
         if (self::uses_core_ai()) {
-            return self::process_with_ai_cached($question, $courseid, $pdfs, $userid);
+            return self::process_with_ai_cached($question, $courseid, $pdfs, $userid, $blockinstanceid);
         }
 
         // Check search mode.
         $searchmode = get_config('block_helpai', 'searchmode');
 
         if ($searchmode === 'aionly') {
-            return self::process_with_ai_direct($question, $pdfs, $courseid, $userid);
+            return self::process_with_ai_direct($question, $pdfs, $courseid, $userid, $blockinstanceid);
         } else {
             // Use cached text content, still limited to visible course PDFs.
-            return self::process_with_ai_cached($question, $courseid, $pdfs, $userid);
+            return self::process_with_ai_cached($question, $courseid, $pdfs, $userid, $blockinstanceid);
         }
     }
 
@@ -220,9 +234,10 @@ class ai_handler {
      * Shared system prompt: stay inside this course and refuse if not in the PDFs.
      *
      * @param int $courseid Course ID used to resolve Socratic Tutor Mode.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return string
      */
-    public static function get_system_prompt($courseid = 0) {
+    public static function get_system_prompt($courseid = 0, $blockinstanceid = 0) {
         $prompt = "You are a study assistant for ONE Moodle course. The user message lists EVERY PDF title "
             . "in this course (the catalogue) and includes the content of the most relevant ones "
             . "(sometimes none, if the question is general).\n\n"
@@ -240,7 +255,7 @@ class ai_handler {
             . "6. Reply in the same language as the student's question.\n"
             . "7. Be a supportive tutor.";
 
-        if (self::is_socratic_enabled($courseid)) {
+        if (self::is_socratic_enabled($courseid, $blockinstanceid)) {
             $prompt .= "\n\nSOCRATIC TUTOR MODE:\n"
                 . "8. Ground all guidance strictly in this course's visible material and PDFs.\n"
                 . "9. Guide the student with progressive hints, conceptual questions, and step-by-step checks "
@@ -275,9 +290,10 @@ class ai_handler {
      * @param array $pdfs Array of PDF information.
      * @param int $courseid Course ID (for the text cache used in ranking).
      * @param int $userid User ID.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return array Response.
      */
-    private static function process_with_ai_direct($question, $pdfs, $courseid, $userid) {
+    private static function process_with_ai_direct($question, $pdfs, $courseid, $userid, $blockinstanceid = 0) {
         $model = get_config('block_helpai', 'openai_model');
         if (empty($model)) {
             $model = 'gpt-4o';
@@ -287,11 +303,25 @@ class ai_handler {
         $selected = pdf_selector::select($pdfs, $question, $cachemap);
 
         $attachfiles = self::model_supports_pdf_files($model);
-        $messages = self::build_direct_ai_messages($question, $pdfs, $selected, $attachfiles, $courseid);
+        $messages = self::build_direct_ai_messages(
+            $question,
+            $pdfs,
+            $selected,
+            $attachfiles,
+            $courseid,
+            $blockinstanceid
+        );
         $response = self::generate_completion($messages, $courseid, $userid);
 
         if (!$response['success'] && $attachfiles && self::file_input_rejected($response['message'])) {
-            $messages = self::build_direct_ai_messages($question, $pdfs, $selected, false, $courseid);
+            $messages = self::build_direct_ai_messages(
+                $question,
+                $pdfs,
+                $selected,
+                false,
+                $courseid,
+                $blockinstanceid
+            );
             $response = self::generate_completion($messages, $courseid, $userid);
         }
 
@@ -385,9 +415,17 @@ class ai_handler {
      * @param array $selected PDFs to attach.
      * @param bool $attachfiles Try native PDF file parts.
      * @param int $courseid Course ID used to resolve Socratic Tutor Mode.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return array
      */
-    public static function build_direct_ai_messages($question, array $pdfs, array $selected, $attachfiles, $courseid = 0) {
+    public static function build_direct_ai_messages(
+        $question,
+        array $pdfs,
+        array $selected,
+        $attachfiles,
+        $courseid = 0,
+        $blockinstanceid = 0
+    ) {
         $intro = "Catalogue of PDF resources in THIS Moodle course:\n\n";
         foreach ($pdfs as $idx => $pdf) {
             $intro .= ($idx + 1) . ". " . $pdf['name'] . " (" . $pdf['filename'] . ")\n";
@@ -433,7 +471,7 @@ class ai_handler {
         ];
 
         return [
-            ['role' => 'system', 'content' => self::get_system_prompt($courseid)],
+            ['role' => 'system', 'content' => self::get_system_prompt($courseid, $blockinstanceid)],
             ['role' => 'user', 'content' => $parts],
         ];
     }
@@ -443,20 +481,34 @@ class ai_handler {
      *
      * @param array $pdf PDF info.
      * @param string $text Extracted text.
+     * @param bool $filesattached Whether a PDF file part may also be present.
      * @return string
      */
-    public static function format_extracted_text(array $pdf, $text) {
+    public static function format_extracted_text(array $pdf, $text, $filesattached = true) {
         $text = trim((string)$text);
-        if (
-            $text === '' || $text === get_string('pdftextnotavailable', 'block_helpai')
-                || $text === get_string('pdftoolnotavailable', 'block_helpai')
-        ) {
-            return "\n--- " . $pdf['name'] . " ---\n(No extracted text; use the attached file if present.)\n";
+        if (!self::has_readable_text($text)) {
+            if ($filesattached) {
+                return "\n--- " . $pdf['name'] . " ---\n(No extracted text; use the attached file if present.)\n";
+            }
+            return "\n--- " . $pdf['name'] . " ---\n(No readable text could be extracted from this PDF.)\n";
         }
         if (\core_text::strlen($text) > self::MAX_TEXT_PER_PDF) {
             $text = \core_text::substr($text, 0, self::MAX_TEXT_PER_PDF) . '...';
         }
         return "\n--- Content of " . $pdf['name'] . " ---\n" . $text . "\n";
+    }
+
+    /**
+     * Whether extracted PDF text is usable as model input.
+     *
+     * @param string $text Extracted text.
+     * @return bool
+     */
+    public static function has_readable_text($text): bool {
+        $text = trim((string)$text);
+        return $text !== ''
+            && $text !== get_string('pdftextnotavailable', 'block_helpai')
+            && $text !== get_string('pdftoolnotavailable', 'block_helpai');
     }
 
     /**
@@ -466,16 +518,18 @@ class ai_handler {
      * @param int $courseid Course ID.
      * @param array $pdfs Array of PDF information.
      * @param int $userid User ID.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return array Response.
      */
-    private static function process_with_ai_cached($question, $courseid, $pdfs, $userid) {
+    private static function process_with_ai_cached($question, $courseid, $pdfs, $userid, $blockinstanceid = 0) {
         $cachemap = pdf_selector::cache_map($courseid, $pdfs);
         $selected = pdf_selector::select($pdfs, $question, $cachemap);
+        $textonly = self::uses_core_ai();
 
         $messages = [];
         $messages[] = [
             'role' => 'system',
-            'content' => self::get_system_prompt($courseid),
+            'content' => self::get_system_prompt($courseid, $blockinstanceid),
         ];
 
         $usermessage = "Catalogue of PDF resources in THIS Moodle course:\n\n";
@@ -487,13 +541,25 @@ class ai_handler {
 
         $usermessage .= "\nExtracted text of the most relevant PDFs:\n";
         $sent = 0;
+        $readable = 0;
         foreach ($selected as $pdf) {
             $text = $cachemap[$pdf['cmid']] ?? '';
             if ($text === '' && !empty($pdf['contenthash'])) {
                 $text = pdf_processor::extract_pdf_text($pdf['contenthash']);
             }
-            $usermessage .= self::format_extracted_text($pdf, $text);
+            if (self::has_readable_text($text)) {
+                $readable++;
+            }
+            $usermessage .= self::format_extracted_text($pdf, $text, !$textonly);
             $sent++;
+        }
+        if ($textonly && $sent > 0 && $readable === 0) {
+            return [
+                'success' => false,
+                'message' => get_string('nopdftextreadable', 'block_helpai'),
+                'aiused' => false,
+                'outcome' => question_log::OUTCOME_ERROR,
+            ];
         }
         if ($sent === 0) {
             $usermessage .= "\nNo extracted text is included for this question. Use the catalogue titles. "
@@ -706,27 +772,37 @@ class ai_handler {
      * Read the Socratic Tutor Mode value stored on the course block instance.
      *
      * @param int $courseid Course ID.
+     * @param int $blockinstanceid Active HelpAI block instance id, or 0.
      * @return string|null Instance value, or null when the block is missing or inherits the default.
      */
-    private static function get_instance_socratic_setting($courseid) {
+    private static function get_instance_socratic_setting($courseid, $blockinstanceid = 0) {
         global $DB;
 
-        $context = \context_course::instance((int)$courseid, IGNORE_MISSING);
-        if (!$context) {
-            return null;
+        $instance = null;
+        $blockinstanceid = (int)$blockinstanceid;
+        if ($blockinstanceid > 0) {
+            $instance = $DB->get_record('block_instances', [
+                'id' => $blockinstanceid,
+                'blockname' => 'helpai',
+            ]);
         }
 
-        $instance = $DB->get_record('block_instances', [
-            'blockname' => 'helpai',
-            'parentcontextid' => $context->id,
-            'pagetypepattern' => 'course-view-*',
-        ], '*', IGNORE_MULTIPLE);
+        if (!$instance && (int)$courseid > 0) {
+            $context = \context_course::instance((int)$courseid, IGNORE_MISSING);
+            if ($context) {
+                $instance = $DB->get_record('block_instances', [
+                    'blockname' => 'helpai',
+                    'parentcontextid' => $context->id,
+                    'pagetypepattern' => 'course-view-*',
+                ], '*', IGNORE_MULTIPLE);
 
-        if (!$instance) {
-            $instance = $DB->get_record('block_instances', [
-                'blockname' => 'helpai',
-                'parentcontextid' => $context->id,
-            ], '*', IGNORE_MULTIPLE);
+                if (!$instance) {
+                    $instance = $DB->get_record('block_instances', [
+                        'blockname' => 'helpai',
+                        'parentcontextid' => $context->id,
+                    ], '*', IGNORE_MULTIPLE);
+                }
+            }
         }
 
         if (!$instance || empty($instance->configdata)) {
@@ -848,7 +924,7 @@ class ai_handler {
             if (!empty($pdf['contenthash'])) {
                 $text = pdf_processor::extract_pdf_text($pdf['contenthash']);
             }
-            $block = self::format_extracted_text($pdf, $text);
+            $block = self::format_extracted_text($pdf, $text, $attachfiles);
             $empty = ($text === '' || $text === get_string('pdftextnotavailable', 'block_helpai')
                 || $text === get_string('pdftoolnotavailable', 'block_helpai'));
             $parts[] = ['type' => 'text', 'text' => $intro . $block];
@@ -880,6 +956,14 @@ class ai_handler {
                     'success' => false,
                     'message' => get_string('ainotconfigured', 'block_helpai'),
                 ];
+            }
+
+            if (self::uses_core_ai()) {
+                $context = \context_course::instance((int)$courseid);
+                $gate = core_ai_client::request_gate((int)$context->id, (int)$USER->id);
+                if ($gate !== null) {
+                    return $gate;
+                }
             }
 
             // Get the PDF details the current user is allowed to see.

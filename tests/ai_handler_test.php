@@ -300,6 +300,7 @@ final class ai_handler_test extends \advanced_testcase {
         $user = $generator->create_user();
         $generator->enrol_user($user->id, $course->id, 'student');
         $this->setUser($user);
+        \core_ai\manager::user_policy_accepted($user->id, \context_course::instance($course->id)->id);
 
         $resource = $generator->create_module('resource', [
             'course' => $course->id,
@@ -315,7 +316,7 @@ final class ai_handler_test extends \advanced_testcase {
             'filepath' => '/',
             'filename' => 'photosynthesis.pdf',
             'mimetype' => 'application/pdf',
-        ], '%PDF-1.4 Photosynthesis converts light into chemical energy.');
+        ], '%PDF-1.4 (Photosynthesis converts light into chemical energy in plant cells.)');
 
         $captured = [];
         core_ai_client::set_test_handler(function (int $contextid, int $userid, string $prompttext) use (&$captured) {
@@ -359,6 +360,7 @@ final class ai_handler_test extends \advanced_testcase {
         $user = $generator->create_user();
         $generator->enrol_user($user->id, $course->id, 'student');
         $this->setUser($user);
+        \core_ai\manager::user_policy_accepted($user->id, \context_course::instance($course->id)->id);
 
         $resource = $generator->create_module('resource', [
             'course' => $course->id,
@@ -374,7 +376,7 @@ final class ai_handler_test extends \advanced_testcase {
             'filepath' => '/',
             'filename' => 'notes.pdf',
             'mimetype' => 'application/pdf',
-        ], '%PDF-1.4 notes');
+        ], '%PDF-1.4 (Chapter 1 introduction to the course and its learning outcomes for students.)');
 
         core_ai_client::set_test_handler(function () {
             return [
@@ -400,6 +402,7 @@ final class ai_handler_test extends \advanced_testcase {
 
         $generator = $this->getDataGenerator();
         $course = $generator->create_course();
+        \core_ai\manager::user_policy_accepted(2, \context_course::instance($course->id)->id);
         $resource = $generator->create_module('resource', [
             'course' => $course->id,
             'name' => 'Course notes',
@@ -427,5 +430,155 @@ final class ai_handler_test extends \advanced_testcase {
         $this->assertTrue($result['success'], $result['message'] ?? '');
         $this->assertSame('Course notes', $result['pdfname']);
         $this->assertStringContainsString('Introduction', $result['outline']);
+    }
+
+    /**
+     * Use site default inherits the plugin Socratic Tutor Mode setting.
+     */
+    public function test_socratic_instance_uses_site_default(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('socratictutor', 1, 'block_helpai');
+
+        $course = $this->getDataGenerator()->create_course();
+        $context = \context_course::instance($course->id);
+        $instance = $this->getDataGenerator()->create_block('helpai', [
+            'parentcontextid' => $context->id,
+            'pagetypepattern' => 'course-view-*',
+            'configdata' => base64_encode(serialize((object)['socratictutor' => 'default'])),
+        ]);
+
+        $this->assertTrue(ai_handler::is_socratic_enabled($course->id, $instance->id));
+
+        set_config('socratictutor', 0, 'block_helpai');
+        $this->assertFalse(ai_handler::is_socratic_enabled($course->id, $instance->id));
+    }
+
+    /**
+     * A sticky HelpAI block is resolved by instance id, not only course context.
+     */
+    public function test_socratic_sticky_block_resolved_by_instanceid(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('socratictutor', 0, 'block_helpai');
+
+        $category = $this->getDataGenerator()->create_category();
+        $course = $this->getDataGenerator()->create_course(['category' => $category->id]);
+        $instance = $this->getDataGenerator()->create_block('helpai', [
+            'parentcontextid' => \context_coursecat::instance($category->id)->id,
+            'showinsubcontexts' => 1,
+            'pagetypepattern' => 'course-view-*',
+            'configdata' => base64_encode(serialize((object)['socratictutor' => '1'])),
+        ]);
+
+        $this->assertFalse(ai_handler::is_socratic_enabled($course->id));
+        $this->assertTrue(ai_handler::is_socratic_enabled($course->id, $instance->id));
+        $this->assertStringContainsString(
+            'SOCRATIC TUTOR MODE',
+            ai_handler::get_system_prompt($course->id, $instance->id)
+        );
+    }
+
+    /**
+     * Asking without accepting the AI policy returns the fallback error.
+     */
+    public function test_process_question_requires_ai_policy(): void {
+        $this->resetAfterTest();
+        unset_config('openai_apikey', 'block_helpai');
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $user = $generator->create_user();
+        $generator->enrol_user($user->id, $course->id, 'student');
+        $this->setUser($user);
+        core_ai_client::set_test_handler(function () {
+            return ['success' => true, 'response' => 'Should not be called'];
+        });
+
+        $result = ai_handler::process_question('What is in the notes?', $course->id, $user->id);
+        $this->assertFalse($result['success']);
+        $this->assertSame(get_string('aiusernotaccepted', 'block_helpai'), $result['message']);
+    }
+
+    /**
+     * Asking is refused when AI tools are disabled in the course.
+     */
+    public function test_process_question_respects_disabled_course_ai(): void {
+        global $DB;
+        $this->resetAfterTest();
+        unset_config('openai_apikey', 'block_helpai');
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $DB->set_field('course', 'enableaitools', 0, ['id' => $course->id]);
+        $user = $generator->create_user();
+        $generator->enrol_user($user->id, $course->id, 'student');
+        $this->setUser($user);
+        \core_ai\manager::user_policy_accepted($user->id, \context_course::instance($course->id)->id);
+        core_ai_client::set_test_handler(function () {
+            return ['success' => true, 'response' => 'Should not be called'];
+        });
+
+        $result = ai_handler::process_question('What is in the notes?', $course->id, $user->id);
+        $this->assertFalse($result['success']);
+        $this->assertSame(get_string('aicontextdisabled', 'block_helpai'), $result['message']);
+    }
+
+    /**
+     * core_ai text mode fails clearly when selected PDFs have no readable text.
+     */
+    public function test_process_question_core_ai_requires_readable_pdf_text(): void {
+        $this->resetAfterTest();
+        unset_config('openai_apikey', 'block_helpai');
+        set_config('searchmode', 'aionly', 'block_helpai');
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $user = $generator->create_user();
+        $generator->enrol_user($user->id, $course->id, 'student');
+        $this->setUser($user);
+        \core_ai\manager::user_policy_accepted($user->id, \context_course::instance($course->id)->id);
+
+        $resource = $generator->create_module('resource', [
+            'course' => $course->id,
+            'name' => 'Scan',
+        ]);
+        $cm = get_coursemodule_from_instance('resource', $resource->id);
+        get_file_storage()->create_file_from_string([
+            'contextid' => \context_module::instance($cm->id)->id,
+            'component' => 'mod_resource',
+            'filearea' => 'content',
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'scan.pdf',
+            'mimetype' => 'application/pdf',
+        ], '%PDF-1.4 binary-scan');
+
+        core_ai_client::set_test_handler(function () {
+            return ['success' => true, 'response' => 'Should not be called'];
+        });
+
+        $result = ai_handler::process_question('What is on the scan?', $course->id, $user->id);
+        $this->assertFalse($result['success']);
+        $this->assertSame(get_string('nopdftextreadable', 'block_helpai'), $result['message']);
+
+        $withfile = ai_handler::format_extracted_text(['name' => 'Scan'], '', true);
+        $textonly = ai_handler::format_extracted_text(['name' => 'Scan'], '', false);
+        $this->assertStringContainsString('attached file', $withfile);
+        $this->assertStringNotContainsString('attached file', $textonly);
+        $this->assertStringContainsString('No readable text could be extracted', $textonly);
+    }
+
+    /**
+     * A legacy OpenAI key is enough when core_ai has no generate_text provider.
+     */
+    public function test_legacy_openai_key_used_when_core_ai_unavailable(): void {
+        $this->resetAfterTest();
+        core_ai_client::set_test_handler(null);
+        unset_config('openai_apikey', 'block_helpai');
+        $this->assertFalse(ai_handler::uses_core_ai());
+        $this->assertFalse(ai_handler::is_ai_configured());
+
+        set_config('openai_apikey', 'sk-test', 'block_helpai');
+        $this->assertTrue(ai_handler::has_legacy_openai_key());
+        $this->assertFalse(ai_handler::uses_core_ai());
+        $this->assertTrue(ai_handler::is_ai_configured());
     }
 }

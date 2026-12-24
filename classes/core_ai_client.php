@@ -102,16 +102,21 @@ class core_ai_client {
      * @return array{success:bool,response?:string,message?:string}
      */
     public static function generate_text(int $contextid, int $userid, string $prompttext): array {
-        if (self::$testhandler !== null) {
-            $result = (self::$testhandler)($contextid, $userid, $prompttext);
-            return self::normalise_result(is_array($result) ? $result : []);
-        }
-
-        if (!self::is_present()) {
+        if (!self::is_present() && self::$testhandler === null) {
             return [
                 'success' => false,
                 'message' => get_string('noprovideravailable', 'block_helpai'),
             ];
+        }
+
+        $gate = self::request_gate($contextid, $userid);
+        if ($gate !== null) {
+            return $gate;
+        }
+
+        if (self::$testhandler !== null) {
+            $result = (self::$testhandler)($contextid, $userid, $prompttext);
+            return self::normalise_result(is_array($result) ? $result : []);
         }
 
         try {
@@ -121,27 +126,6 @@ class core_ai_client {
                 return [
                     'success' => false,
                     'message' => get_string('noprovideravailable', 'block_helpai'),
-                ];
-            }
-
-            $context = \context::instance_by_id($contextid, IGNORE_MISSING);
-            if (
-                $context && method_exists($manager, 'is_action_enabled_in_context')
-                    && !$manager->is_action_enabled_in_context($context, \core_ai\aiactions\generate_text::class)
-            ) {
-                return [
-                    'success' => false,
-                    'message' => get_string('aicontextdisabled', 'block_helpai'),
-                ];
-            }
-
-            if (
-                method_exists('\\core_ai\\manager', 'get_user_policy_status')
-                    && !\core_ai\manager::get_user_policy_status($userid)
-            ) {
-                return [
-                    'success' => false,
-                    'message' => get_string('aiusernotaccepted', 'block_helpai'),
                 ];
             }
 
@@ -160,7 +144,7 @@ class core_ai_client {
 
         if (!$response->get_success()) {
             $detail = trim((string)$response->get_errormessage());
-            if ($detail === '') {
+            if ($detail === '' && method_exists($response, 'get_error')) {
                 $detail = trim((string)$response->get_error());
             }
             if ($detail === '') {
@@ -186,6 +170,63 @@ class core_ai_client {
             'success' => true,
             'response' => $text,
         ];
+    }
+
+    /**
+     * Whether this user must accept Moodle's AI policy before a core_ai request.
+     *
+     * @param int $userid User ID.
+     * @return bool
+     */
+    public static function policy_required_and_missing(int $userid): bool {
+        if (!self::is_available()) {
+            return false;
+        }
+        if (!method_exists('\\core_ai\\manager', 'get_user_policy_status')) {
+            return false;
+        }
+        return !\core_ai\manager::get_user_policy_status($userid);
+    }
+
+    /**
+     * Check course AI switches and the user policy before calling a provider.
+     *
+     * @param int $contextid Context id.
+     * @param int $userid User ID.
+     * @return array|null Error result, or null when the request may proceed.
+     */
+    public static function request_gate(int $contextid, int $userid): ?array {
+        if (!self::is_present()) {
+            return null;
+        }
+
+        try {
+            $manager = \core\di::get(\core_ai\manager::class);
+            $context = \context::instance_by_id($contextid, IGNORE_MISSING);
+            if (
+                $context && method_exists($manager, 'is_action_enabled_in_context')
+                    && !$manager->is_action_enabled_in_context($context, \core_ai\aiactions\generate_text::class)
+            ) {
+                return [
+                    'success' => false,
+                    'message' => get_string('aicontextdisabled', 'block_helpai'),
+                ];
+            }
+        } catch (\Throwable $e) {
+            return [
+                'success' => false,
+                'message' => get_string('aierror', 'block_helpai') . ': ' . $e->getMessage(),
+            ];
+        }
+
+        if (self::policy_required_and_missing($userid)) {
+            return [
+                'success' => false,
+                'message' => get_string('aiusernotaccepted', 'block_helpai'),
+            ];
+        }
+
+        return null;
     }
 
     /**
