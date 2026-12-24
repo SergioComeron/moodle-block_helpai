@@ -480,6 +480,35 @@ final class ai_handler_test extends \advanced_testcase {
     }
 
     /**
+     * A block instance from another course cannot override this course's Socratic setting.
+     */
+    public function test_socratic_rejects_blockinstanceid_from_another_course(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('socratictutor', 0, 'block_helpai');
+
+        $coursea = $this->getDataGenerator()->create_course();
+        $courseb = $this->getDataGenerator()->create_course();
+        $this->getDataGenerator()->create_block('helpai', [
+            'parentcontextid' => \context_course::instance($coursea->id)->id,
+            'pagetypepattern' => 'course-view-*',
+            'configdata' => base64_encode(serialize((object)['socratictutor' => '0'])),
+        ]);
+        $foreign = $this->getDataGenerator()->create_block('helpai', [
+            'parentcontextid' => \context_course::instance($courseb->id)->id,
+            'pagetypepattern' => 'course-view-*',
+            'configdata' => base64_encode(serialize((object)['socratictutor' => '1'])),
+        ]);
+
+        $this->assertFalse(ai_handler::is_socratic_enabled($coursea->id, $foreign->id));
+        $this->assertStringNotContainsString(
+            'SOCRATIC TUTOR MODE',
+            ai_handler::get_system_prompt($coursea->id, $foreign->id)
+        );
+        $this->assertTrue(ai_handler::is_socratic_enabled($courseb->id, $foreign->id));
+    }
+
+    /**
      * Asking without accepting the AI policy returns the fallback error.
      */
     public function test_process_question_requires_ai_policy(): void {
@@ -504,6 +533,7 @@ final class ai_handler_test extends \advanced_testcase {
      */
     public function test_process_question_respects_disabled_course_ai(): void {
         global $DB;
+        $this->skip_unless_course_ai_switch_available();
         $this->resetAfterTest();
         unset_config('openai_apikey', 'block_helpai');
         $generator = $this->getDataGenerator();
@@ -580,5 +610,21 @@ final class ai_handler_test extends \advanced_testcase {
         $this->assertTrue(ai_handler::has_legacy_openai_key());
         $this->assertFalse(ai_handler::uses_core_ai());
         $this->assertTrue(ai_handler::is_ai_configured());
+    }
+
+    /**
+     * Skip course AI switch tests on Moodle versions without enableaitools.
+     */
+    private function skip_unless_course_ai_switch_available(): void {
+        global $DB;
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table('course');
+        $field = new \xmldb_field('enableaitools');
+        if (
+            !$dbman->field_exists($table, $field)
+                || !method_exists(\core_ai\manager::class, 'is_action_enabled_in_context')
+        ) {
+            $this->markTestSkipped('Course AI tool switches require Moodle 5.1 or later.');
+        }
     }
 }

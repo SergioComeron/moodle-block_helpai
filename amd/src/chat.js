@@ -122,8 +122,9 @@ const ensurePolicyAccepted = async() => {
  * Send a message to the AI.
  *
  * @param {string|null} pendingquestion Question to send after policy acceptance.
+ * @param {boolean} policyretry Whether this is the single retry after a policy error.
  */
-const sendMessage = async(pendingquestion = null) => {
+const sendMessage = async(pendingquestion = null, policyretry = false) => {
     const input = document.getElementById('block-helpai-input');
     const question = pendingquestion !== null ? pendingquestion : input.value.trim();
 
@@ -137,11 +138,11 @@ const sendMessage = async(pendingquestion = null) => {
         return;
     }
 
-    // Add user message to chat.
-    addMessage(question, 'user');
-
-    // Clear input.
-    input.value = '';
+    // Add user message to chat. A policy retry reuses the message already shown.
+    if (!policyretry) {
+        addMessage(question, 'user');
+        input.value = '';
+    }
 
     // Show loading indicator.
     addLoadingMessage();
@@ -164,8 +165,8 @@ const sendMessage = async(pendingquestion = null) => {
             if (response.pdfs && response.pdfs.length > 0) {
                 addPdfLinks(response.pdfs);
             }
-        } else if (response.message === M.util.get_string('aiusernotaccepted', 'block_helpai')) {
-            sendMessage(question);
+        } else if (!policyretry && response.message === M.util.get_string('aiusernotaccepted', 'block_helpai')) {
+            sendMessage(question, true);
         } else {
             addMessage(response.message, 'error');
         }

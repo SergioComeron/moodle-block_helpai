@@ -780,28 +780,31 @@ class ai_handler {
 
         $instance = null;
         $blockinstanceid = (int)$blockinstanceid;
-        if ($blockinstanceid > 0) {
-            $instance = $DB->get_record('block_instances', [
+        $courseid = (int)$courseid;
+        $coursecontext = $courseid > 0 ? \context_course::instance($courseid, IGNORE_MISSING) : null;
+
+        if ($blockinstanceid > 0 && $coursecontext) {
+            $candidate = $DB->get_record('block_instances', [
                 'id' => $blockinstanceid,
                 'blockname' => 'helpai',
             ]);
+            if ($candidate && self::block_instance_belongs_to_course($candidate, $coursecontext)) {
+                $instance = $candidate;
+            }
         }
 
-        if (!$instance && (int)$courseid > 0) {
-            $context = \context_course::instance((int)$courseid, IGNORE_MISSING);
-            if ($context) {
+        if (!$instance && $coursecontext) {
+            $instance = $DB->get_record('block_instances', [
+                'blockname' => 'helpai',
+                'parentcontextid' => $coursecontext->id,
+                'pagetypepattern' => 'course-view-*',
+            ], '*', IGNORE_MULTIPLE);
+
+            if (!$instance) {
                 $instance = $DB->get_record('block_instances', [
                     'blockname' => 'helpai',
-                    'parentcontextid' => $context->id,
-                    'pagetypepattern' => 'course-view-*',
+                    'parentcontextid' => $coursecontext->id,
                 ], '*', IGNORE_MULTIPLE);
-
-                if (!$instance) {
-                    $instance = $DB->get_record('block_instances', [
-                        'blockname' => 'helpai',
-                        'parentcontextid' => $context->id,
-                    ], '*', IGNORE_MULTIPLE);
-                }
             }
         }
 
@@ -819,6 +822,28 @@ class ai_handler {
             return null;
         }
         return $value;
+    }
+
+    /**
+     * Whether a HelpAI block instance may apply to the given course.
+     *
+     * The instance must live on the course itself, or on a parent context with
+     * showinsubcontexts enabled. Untrusted ids from other courses are rejected.
+     *
+     * @param \stdClass $instance Block instance record.
+     * @param \context_course $coursecontext Current course context.
+     * @return bool
+     */
+    private static function block_instance_belongs_to_course(\stdClass $instance, \context_course $coursecontext): bool {
+        $parentcontextid = (int)$instance->parentcontextid;
+        if ($parentcontextid === (int)$coursecontext->id) {
+            return true;
+        }
+        if (empty($instance->showinsubcontexts)) {
+            return false;
+        }
+        $parentids = array_map('intval', $coursecontext->get_parent_context_ids());
+        return in_array($parentcontextid, $parentids, true);
     }
 
     /**

@@ -172,6 +172,15 @@ final class core_ai_client_test extends \advanced_testcase {
      */
     public function test_generate_text_respects_disabled_course_ai(): void {
         global $DB;
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table('course');
+        $field = new \xmldb_field('enableaitools');
+        if (
+            !$dbman->field_exists($table, $field)
+                || !method_exists(\core_ai\manager::class, 'is_action_enabled_in_context')
+        ) {
+            $this->markTestSkipped('Course AI tool switches require Moodle 5.1 or later.');
+        }
         $this->resetAfterTest();
         $this->setAdminUser();
         $course = $this->getDataGenerator()->create_course();

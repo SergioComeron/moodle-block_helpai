@@ -227,8 +227,9 @@ const ensurePolicyAccepted = async() => {
  *
  * @param {number} cmid Course module ID
  * @param {string} pdfname PDF name
+ * @param {boolean} policyretry Whether this is the single retry after a policy error.
  */
-const generateSchema = async(cmid, pdfname) => {
+const generateSchema = async(cmid, pdfname, policyretry = false) => {
     const policyok = await ensurePolicyAccepted();
     if (!policyok) {
         Notification.addNotification({
@@ -271,6 +272,8 @@ const generateSchema = async(cmid, pdfname) => {
             setTimeout(() => {
                 loadPdfsList();
             }, 500);
+        } else if (!policyretry && response.error === M.util.get_string('aiusernotaccepted', 'block_helpai')) {
+            generateSchema(cmid, pdfname, true);
         } else {
             Notification.addNotification({
                 message: response.error || M.util.get_string('schema_generation_failed', 'block_helpai'),
