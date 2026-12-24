@@ -27,13 +27,10 @@ namespace block_helpai\task;
 use block_helpai\pdf_indexer;
 use block_helpai\pdf_processor;
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Scheduled task to index course PDFs.
  */
 class index_pdfs extends \core\task\scheduled_task {
-
     /**
      * Get task name.
      *
@@ -77,7 +74,6 @@ class index_pdfs extends \core\task\scheduled_task {
 
                 $totalindexed += $stats['indexed'];
                 $totalerrors += $stats['errors'];
-
             } catch (\Exception $e) {
                 mtrace("  - Error: " . $e->getMessage());
                 $totalerrors++;

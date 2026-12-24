@@ -36,9 +36,8 @@ use core_privacy\local\request\approved_userlist;
  */
 class provider implements
     \core_privacy\local\metadata\provider,
-    \core_privacy\local\request\plugin\provider,
-    \core_privacy\local\request\core_userlist_provider {
-
+    \core_privacy\local\request\core_userlist_provider,
+    \core_privacy\local\request\plugin\provider {
     /**
      * Returns meta data about this system.
      *
@@ -72,7 +71,13 @@ class provider implements
             'privacy:metadata:block_helpai_questions'
         );
 
-        // Questions and course PDFs are sent to OpenAI. User id, name and email are not.
+        // Questions and extracted PDF text go through Moodle's AI subsystem when it is configured.
+        $collection->add_external_location_link('core_ai', [
+            'prompttext' => 'privacy:metadata:coreai:prompttext',
+            'userid' => 'privacy:metadata:coreai:userid',
+        ], 'privacy:metadata:coreai');
+
+        // Legacy fallback: questions and course PDFs are sent to OpenAI. User id, name and email are not.
         $collection->add_external_location_link('openai', [
             'prompttext' => 'privacy:metadata:openai:prompttext',
             'pdfs' => 'privacy:metadata:openai:pdfs',
@@ -241,11 +246,13 @@ class provider implements
 
         $params = ['courseid' => $context->instanceid];
 
-        $userlist->add_from_sql('userid',
+        $userlist->add_from_sql(
+            'userid',
             "SELECT userid FROM {block_helpai_history} WHERE courseid = :courseid",
             $params
         );
-        $userlist->add_from_sql('userid',
+        $userlist->add_from_sql(
+            'userid',
             "SELECT userid FROM {block_helpai_questions} WHERE courseid = :courseid",
             $params
         );
@@ -271,7 +278,7 @@ class provider implements
             return;
         }
 
-        list($usersql, $userparams) = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
+        [$usersql, $userparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
 
         $select = "courseid = :courseid AND userid $usersql";
         $params = array_merge(['courseid' => $context->instanceid], $userparams);

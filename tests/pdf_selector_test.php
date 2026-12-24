@@ -29,7 +29,6 @@ defined('MOODLE_INTERNAL') || die();
  */
 #[CoversClass(pdf_selector::class)]
 final class pdf_selector_test extends \advanced_testcase {
-
     /**
      * Fold accents so "América" matches "America".
      */

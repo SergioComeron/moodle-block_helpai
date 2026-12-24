@@ -24,13 +24,10 @@
 
 namespace block_helpai;
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Rank visible PDFs and cap how many files go in one API request.
  */
 class pdf_selector {
-
     /** Default max files attached per question. */
     const DEFAULT_MAX_FILES = 3;
 
@@ -159,7 +156,7 @@ class pdf_selector {
             ];
         }
 
-        usort($ranked, static function($a, $b) {
+        usort($ranked, static function ($a, $b) {
             if ($a['score'] !== $b['score']) {
                 return $b['score'] <=> $a['score'];
             }
@@ -169,7 +166,7 @@ class pdf_selector {
         if (count($pdfs) <= $maxfiles) {
             $candidates = $ranked;
         } else {
-            $candidates = array_values(array_filter($ranked, static function($row) {
+            $candidates = array_values(array_filter($ranked, static function ($row) {
                 return $row['score'] > 0;
             }));
             $candidates = array_slice($candidates, 0, $maxfiles);

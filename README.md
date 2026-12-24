@@ -1,28 +1,46 @@
 # HelpAI Block for Moodle
 
-A Moodle 4.5+ block (`block_helpai`) that lets students ask questions about the PDF resources in **this course**. The site administrator pastes an OpenAI API key; the institution pays OpenAI. There is no author-side billing, licence server, Stripe integration, or phone-home.
+A Moodle 4.5–5.3 block (`block_helpai`) that lets students ask questions about the PDF resources in **this course**. Text generation goes through Moodle's native AI subsystem (`core_ai` / `generate_text`), so the site uses whichever provider the administrator configured — for example `aiprovider_xai` (Grok). A legacy OpenAI API key remains available only as a fallback when `core_ai` has no generate-text provider. There is no author-side billing, licence server, Stripe integration, or phone-home.
 
 **Owner:** Sergio Comerón  
-**Release:** 1.5.5 (MATURITY_BETA)
+**Release:** 1.6.2 (MATURITY_BETA)
 
 ---
 
-## Bring your own key (BYOK)
+## Moodle AI provider (preferred)
 
-HelpAI uses a **site-level** OpenAI key stored in plugin settings (`block_helpai/openai_apikey`).
+HelpAI calls `\core_ai\manager::process_action()` with a `generate_text` action. Configure the provider at **Site administration → General → AI → AI providers**.
+
+- No separate HelpAI API key is required when `core_ai` is enabled and a generate-text provider is configured.
+- If `core_ai` is missing, disabled, or has no provider, HelpAI returns a clear error unless a legacy OpenAI key is set.
+- Users must accept Moodle's AI usage policy. HelpAI opens Moodle's standard AI policy dialogue when needed. Course-level AI tool switches are honoured on Moodle 5.1+.
+
+## Legacy OpenAI key (fallback)
+
+HelpAI still accepts a **site-level** OpenAI key (`block_helpai/openai_apikey`) for sites that have not configured `core_ai`.
 
 - The Moodle site (the institution) owns the key and pays OpenAI.
 - The key is stored as a password-style admin setting (`admin_setting_configpasswordunmask`).
 - The plugin never logs the key.
 - This plugin does **not** sell licences, meter usage for the author, or send telemetry.
 
-Configure it at: **Site administration → Plugins → Blocks → HelpAI**.
+Configure plugin defaults at: **Site administration → Plugins → Blocks → HelpAI**.
+
+## Socratic Tutor Mode
+
+**Socratic Tutor Mode** can be enabled as a plugin default and overridden on each block instance.
+
+When it is on, the system prompt tells the tutor to:
+
+- Ground all guidance strictly in the course's visible material and PDFs.
+- Guide the student with progressive hints, conceptual questions, and step-by-step checks rather than giving direct final answers or solving homework or quiz questions outright.
+- Politely decline off-syllabus questions and redirect the student back to the course material.
 
 ---
 
-## What it costs (OpenAI, not this plugin)
+## What it costs (the AI provider, not this plugin)
 
-The institution pays **OpenAI** in USD. HelpAI does not bill, meter, or take a cut. Prices change; check [OpenAI’s pricing](https://platform.openai.com/docs/pricing). Figures below use **GPT-4o** (the plugin default) as of 2026: about **$2.50 / 1M input tokens** and **$10 / 1M output tokens**. Output is capped at 1 200 tokens (~$0.01). **Input is the expensive part** because each ask attaches up to 3 PDFs.
+The institution pays the configured AI provider. HelpAI does not bill, meter, or take a cut. When the legacy OpenAI key is used, prices change; check [OpenAI’s pricing](https://platform.openai.com/docs/pricing). Figures below use **GPT-4o** as of 2026: about **$2.50 / 1M input tokens** and **$10 / 1M output tokens**. Output is capped at 1 200 tokens (~$0.01). **Input is the expensive part** because each ask attaches up to 3 PDFs.
 
 Rough cost **per student question** (AI-only):
 
@@ -50,7 +68,7 @@ Students are limited to a number of questions **per user, per course, per day**.
 
 - Admin setting: **Daily questions per student** (`block_helpai/dailylimit`).
 - Default: **20**. Set to **0** for no limit.
-- Enforced on the server **before** OpenAI is called.
+- Enforced on the server **before** the AI provider is called.
 - Hitting the cap returns a translated error (English and Spanish).
 - **Teachers, editing teachers and managers are not subject to this cap.** Anyone with `block/helpai:viewhistory` is exempt. That is the Moodle-idiomatic option: the same roles that can read the course question log are not blocked as students.
 
@@ -94,16 +112,17 @@ Students still have a personal chat history (`block_helpai_history`) they can cl
 
 ## Requirements
 
-- Moodle 4.5 or later
-- A site OpenAI API key (GPT-4o or GPT-4 Turbo recommended)
-- Optional, hybrid mode only: `pdftotext` (poppler-utils)
+- Moodle 4.5 to 5.3
+- A configured Moodle AI provider with **Generate text** enabled, or a legacy site OpenAI API key
+- Optional, hybrid mode and `core_ai` text grounding: `pdftotext` (poppler-utils). A PHP fallback extractor is used when `pdftotext` is missing.
 
 ## Installation
 
 1. Copy this directory to `blocks/helpai/`
 2. Visit admin notifications to finish install / upgrade
-3. Paste the site OpenAI key and set the daily limit under **Plugins → Blocks → HelpAI**
-4. Turn editing on in a course and add the **HelpAI** block
+3. Configure an AI provider under **Site administration → General → AI**, or paste a legacy OpenAI key under **Plugins → Blocks → HelpAI**
+4. Optionally enable **Socratic Tutor Mode** in the plugin settings or on the block instance
+5. Turn editing on in a course and add the **HelpAI** block
 
 ### pdftotext (hybrid mode only)
 
@@ -132,13 +151,13 @@ Stored in Moodle (export/delete via the privacy API):
 - `block_helpai_history` — personal chat transcript
 - `block_helpai_questions` — course question log
 
-Sent to **OpenAI** (`api.openai.com`) on each ask or schema generation, using the site API key:
+Sent through **Moodle core_ai** on each ask or schema generation, to the provider configured by the administrator:
 
 - the student's question (or a “outline this PDF” request)
-- the PDF files the user can see in that course (as file attachments or extracted text)
-- the configured model name
+- extracted text from the PDF files the user can see in that course
+- the Moodle user id, used by the AI subsystem for policy and limits
 
-User id, name and email are **not** sent. Retention at OpenAI is governed by the institution's OpenAI account. The plugin does not send data to the author. This transfer is declared in the privacy metadata (`add_external_location_link`) and shown as an admin heading under **Plugins → Blocks → HelpAI**.
+If the legacy OpenAI key is used instead, the PDF files (or extracted text) and the configured model name are sent to **OpenAI** (`api.openai.com`). Name and email are **not** sent. The plugin does not send data to the author. These transfers are declared in the privacy metadata (`add_external_location_link`) and shown as an admin heading under **Plugins → Blocks → HelpAI**.
 
 ## Scheduled task
 
@@ -154,17 +173,17 @@ GPL v3 or later.
 
 ## Credits
 
-Sergio Comerón, 2025–2026. Built for Moodle 4.5+.
+Sergio Comerón, 2025–2026. Built for Moodle 4.5–5.3.
 
 ---
 
 # HelpAI (español)
 
-Bloque de Moodle 4.5+ para preguntar sobre los PDF **de este curso**. El administrador del sitio pega una clave de OpenAI; **la institución paga a OpenAI**. No hay facturación del autor, licencias, Stripe ni telemetría.
+Bloque de Moodle 4.5–5.3 para preguntar sobre los PDF **de este curso**. La generación de texto usa el subsistema de IA de Moodle (`core_ai`), así que el sitio emplea el proveedor que haya configurado el administrador, por ejemplo `aiprovider_xai` (Grok). La clave de OpenAI queda solo como respaldo si `core_ai` no tiene proveedor de generación de texto. No hay facturación del autor, licencias, Stripe ni telemetría.
 
-## Trae tu propia clave (BYOK)
+## Proveedor de IA de Moodle
 
-La clave es del sitio (`block_helpai/openai_apikey`), se guarda como contraseña y no se registra en logs.
+HelpAI llama a `generate_text` a través de `core_ai`. Configura el proveedor en **Administración del sitio → General → IA**. El modo **Socratic Tutor Mode** se activa en los ajustes del plugin o en la instancia del bloque.
 
 ## Costes (paga OpenAI, no este plugin)
 

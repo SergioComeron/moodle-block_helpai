@@ -35,7 +35,6 @@ use block_helpai\pdf_processor;
  * External service to get list of PDFs in a course.
  */
 class get_course_pdfs extends external_api {
-
     /**
      * Returns description of method parameters.
      *

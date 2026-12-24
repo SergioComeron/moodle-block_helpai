@@ -24,13 +24,10 @@
 
 namespace block_helpai;
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Class to handle PDF indexing and caching.
  */
 class pdf_indexer {
-
     /**
      * Index all PDFs in a course.
      *
@@ -64,7 +61,6 @@ class pdf_indexer {
                 self::index_pdf_content($pdf['contenthash'], $text);
 
                 $stats['indexed']++;
-
             } catch (\Exception $e) {
                 $stats['errors']++;
                 debugging('Error indexing PDF: ' . $e->getMessage(), DEBUG_DEVELOPER);
@@ -131,7 +127,7 @@ class pdf_indexer {
         $wordfreq = array_count_values($words);
 
         // Only index meaningful words (more than 3 characters, appears at least twice).
-        $wordfreq = array_filter($wordfreq, function($freq, $word) {
+        $wordfreq = array_filter($wordfreq, function ($freq, $word) {
             return strlen($word) > 3 && $freq >= 2;
         }, ARRAY_FILTER_USE_BOTH);
 
@@ -201,7 +197,7 @@ class pdf_indexer {
             'hasta', 'hacia', 'tras', 'durante', 'mediante', 'excepto', 'salvo', 'menos',
         ];
 
-        return array_filter($words, function($word) use ($stopwords) {
+        return array_filter($words, function ($word) use ($stopwords) {
             return !in_array($word, $stopwords);
         });
     }

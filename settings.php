@@ -26,6 +26,12 @@ defined('MOODLE_INTERNAL') || die();
 
 if ($ADMIN->fulltree) {
     $settings->add(new admin_setting_heading(
+        'block_helpai/coreaiheading',
+        get_string('coreaiheading', 'block_helpai'),
+        get_string('coreaiheading_desc', 'block_helpai')
+    ));
+
+    $settings->add(new admin_setting_heading(
         'block_helpai/privacyheading',
         get_string('privacyheading', 'block_helpai'),
         get_string('privacyheading_desc', 'block_helpai')
@@ -37,7 +43,14 @@ if ($ADMIN->fulltree) {
         get_string('costheading_desc', 'block_helpai')
     ));
 
-    // Site-owned OpenAI API key (BYOK). Stored as a password field; never logged.
+    $settings->add(new admin_setting_configcheckbox(
+        'block_helpai/socratictutor',
+        get_string('socratictutor', 'block_helpai'),
+        get_string('socratictutor_desc', 'block_helpai'),
+        0
+    ));
+
+    // Legacy OpenAI key, used only when core_ai generate_text is not available.
     $settings->add(new admin_setting_configpasswordunmask(
         'block_helpai/openai_apikey',
         get_string('openai_apikey', 'block_helpai'),
@@ -45,7 +58,7 @@ if ($ADMIN->fulltree) {
         ''
     ));
 
-    // OpenAI Model.
+    // OpenAI Model, used only with the legacy OpenAI key.
     $settings->add(new admin_setting_configselect(
         'block_helpai/openai_model',
         get_string('openai_model', 'block_helpai'),

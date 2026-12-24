@@ -29,12 +29,12 @@ use core_external\external_function_parameters;
 use core_external\external_value;
 use core_external\external_single_structure;
 use block_helpai\ai_handler;
+use block_helpai\core_ai_client;
 
 /**
  * External service to generate schema for a PDF.
  */
 class generate_schema extends external_api {
-
     /**
      * Returns description of method parameters.
      *
@@ -55,7 +55,7 @@ class generate_schema extends external_api {
      * @return array Schema data.
      */
     public static function execute($courseid, $cmid) {
-        global $DB;
+        global $DB, $USER;
 
         // Validate parameters.
         $params = self::validate_parameters(self::execute_parameters(), [
@@ -67,6 +67,16 @@ class generate_schema extends external_api {
         $context = \context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('block/helpai:askquestion', $context);
+
+        if (ai_handler::uses_core_ai() && core_ai_client::policy_required_and_missing((int)$USER->id)) {
+            return [
+                'success' => false,
+                'outline' => '',
+                'pdfname' => '',
+                'timecreated' => 0,
+                'error' => get_string('aiusernotaccepted', 'block_helpai'),
+            ];
+        }
 
         // Check if schema already exists.
         $existing = $DB->get_record('block_helpai_schemas', [
