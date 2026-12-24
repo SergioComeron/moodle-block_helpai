@@ -33,7 +33,6 @@ use core_external\external_single_structure;
  * External service to get a saved schema.
  */
 class get_schema extends external_api {
-
     /**
      * Returns description of method parameters.
      *

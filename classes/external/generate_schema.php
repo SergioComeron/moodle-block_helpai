@@ -34,7 +34,6 @@ use block_helpai\ai_handler;
  * External service to generate schema for a PDF.
  */
 class generate_schema extends external_api {
-
     /**
      * Returns description of method parameters.
      *

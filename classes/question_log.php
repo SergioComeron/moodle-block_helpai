@@ -24,13 +24,10 @@
 
 namespace block_helpai;
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Persist asks and enforce the per-user daily cap.
  */
 class question_log {
-
     /** Outcome: a normal answer was returned (local search or AI). */
     const OUTCOME_ANSWERED = 'answered';
 
@@ -40,7 +37,7 @@ class question_log {
     /** Outcome: the student hit the daily question cap. */
     const OUTCOME_LIMIT_HIT = 'limit_hit';
 
-    /** Outcome: processing failed (missing key, API error, …). */
+    /** Outcome: processing failed (AI not configured, provider error, …). */
     const OUTCOME_ERROR = 'error';
 
     /** Outcome: the user has no visible PDFs in this course. */
@@ -126,7 +123,7 @@ class question_log {
      * @param int $courseid Course ID.
      * @param string $question Question text.
      * @param string $answer Answer or short summary shown to the student.
-     * @param bool $aiused Whether OpenAI was called.
+     * @param bool $aiused Whether an AI provider was called.
      * @param string $outcome One of the OUTCOME_* constants.
      * @return int New record id.
      */

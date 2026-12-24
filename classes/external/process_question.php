@@ -36,7 +36,6 @@ use block_helpai\question_log;
  * External service to process user questions.
  */
 class process_question extends external_api {
-
     /**
      * Returns description of method parameters.
      *
@@ -70,7 +69,7 @@ class process_question extends external_api {
         self::validate_context($context);
         require_capability('block/helpai:askquestion', $context);
 
-        // Enforce the student daily cap before calling OpenAI.
+        // Enforce the student daily cap before calling the AI provider.
         if (question_log::has_reached_daily_limit($USER->id, $params['courseid'], $context)) {
             $limit = question_log::get_daily_limit();
             $message = get_string('dailylimitreached', 'block_helpai', $limit);

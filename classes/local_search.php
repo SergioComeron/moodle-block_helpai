@@ -24,13 +24,10 @@
 
 namespace block_helpai;
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Class to handle local keyword-based search.
  */
 class local_search {
-
     /**
      * Search for PDFs matching the question keywords.
      *
@@ -111,7 +108,7 @@ class local_search {
         $words = preg_split('/\s+/', $text, -1, PREG_SPLIT_NO_EMPTY);
 
         // Remove stop words and short words.
-        $keywords = array_filter($words, function($word) {
+        $keywords = array_filter($words, function ($word) {
             return strlen($word) > 3 && !self::is_stopword($word);
         });
 
@@ -163,7 +160,7 @@ class local_search {
         }
 
         // Build SQL for keyword search.
-        list($insql, $params) = $DB->get_in_or_equal($keywords, SQL_PARAMS_NAMED);
+        [$insql, $params] = $DB->get_in_or_equal($keywords, SQL_PARAMS_NAMED);
         $params['courseid'] = $courseid;
 
         $cmsql = '';
@@ -171,7 +168,7 @@ class local_search {
             if (empty($visiblecmids)) {
                 return [];
             }
-            list($cminsql, $cmparams) = $DB->get_in_or_equal($visiblecmids, SQL_PARAMS_NAMED, 'cmid');
+            [$cminsql, $cmparams] = $DB->get_in_or_equal($visiblecmids, SQL_PARAMS_NAMED, 'cmid');
             $cmsql = " AND c.cmid $cminsql";
             $params = array_merge($params, $cmparams);
         }
@@ -225,7 +222,7 @@ class local_search {
         }
 
         // Sort by score.
-        uasort($results, function($a, $b) {
+        uasort($results, function ($a, $b) {
             return $b->score - $a->score;
         });
 
@@ -237,6 +234,7 @@ class local_search {
      *
      * @param string $question Question text.
      * @param int $courseid Course ID.
+     * @param int|null $userid User ID used to limit PDFs to those the user can see.
      * @return bool True if local search should be attempted.
      */
     public static function should_use_local_search($question, $courseid, $userid = null) {

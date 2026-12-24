@@ -34,7 +34,6 @@ function xmldb_block_helpai_upgrade($oldversion) {
     $dbman = $DB->get_manager();
 
     if ($oldversion < 2025121003) {
-
         // Define table block_helpai_history to be created.
         $table = new xmldb_table('block_helpai_history');
 
@@ -65,7 +64,6 @@ function xmldb_block_helpai_upgrade($oldversion) {
     }
 
     if ($oldversion < 2025121004) {
-
         // Define table block_helpai_schemas to be created.
         $table = new xmldb_table('block_helpai_schemas');
 
@@ -96,7 +94,6 @@ function xmldb_block_helpai_upgrade($oldversion) {
     }
 
     if ($oldversion < 2026081900) {
-
         // Define table block_helpai_questions to be created.
         $table = new xmldb_table('block_helpai_questions');
 

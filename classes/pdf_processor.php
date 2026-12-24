@@ -32,7 +32,6 @@ require_once($CFG->dirroot . '/mod/resource/lib.php');
  * Class to handle PDF resources in a course.
  */
 class pdf_processor {
-
     /**
      * Get PDF resources from a course.
      *
@@ -234,7 +233,6 @@ class pdf_processor {
             @unlink($tempfile);
 
             return '';
-
         } catch (\Exception $e) {
             @unlink($pdfpath);
             @unlink($txtpath);
@@ -260,11 +258,13 @@ class pdf_processor {
             $text = '';
 
             // Method 1a: ASCII85 + FlateDecode (ReportLab and similar).
-            if (preg_match_all(
-                '/\/Filter\s*\[\s*\/ASCII85Decode\s*\/FlateDecode\s*\].*?stream\s*\r?\n(.*?)\r?\nendstream/s',
-                $content,
-                $matches
-            )) {
+            if (
+                preg_match_all(
+                    '/\/Filter\s*\[\s*\/ASCII85Decode\s*\/FlateDecode\s*\].*?stream\s*\r?\n(.*?)\r?\nendstream/s',
+                    $content,
+                    $matches
+                )
+            ) {
                 foreach ($matches[1] as $stream) {
                     $decoded85 = self::ascii85_decode($stream);
                     $decoded = $decoded85 !== '' ? @gzuncompress($decoded85) : false;
@@ -303,8 +303,11 @@ class pdf_processor {
                 if (preg_match_all('/\((.*?)\)/s', $content, $matches)) {
                     foreach ($matches[1] as $match) {
                         // Clean up PDF escapes.
-                        $cleaned = str_replace(['\\(', '\\)', '\\\\', '\\n', '\\r', '\\t'],
-                                               ['(', ')', '\\', ' ', ' ', ' '], $match);
+                        $cleaned = str_replace(
+                            ['\\(', '\\)', '\\\\', '\\n', '\\r', '\\t'],
+                            ['(', ')', '\\', ' ', ' ', ' '],
+                            $match
+                        );
                         $text .= $cleaned . ' ';
                     }
                 }
@@ -333,7 +336,6 @@ class pdf_processor {
             }
 
             return $text;
-
         } catch (\Exception $e) {
             return '';
         }

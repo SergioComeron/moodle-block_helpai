@@ -15,7 +15,11 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * AI handler for HelpAI block using OpenAI API directly.
+ * AI handler for HelpAI block.
+ *
+ * Text generation goes through Moodle's core_ai subsystem when a site AI
+ * provider is configured. A legacy OpenAI API key is used only when core_ai
+ * cannot run generate_text.
  *
  * @package    block_helpai
  * @copyright  2025–2026 Sergio Comerón
@@ -24,13 +28,10 @@
 
 namespace block_helpai;
 
-defined('MOODLE_INTERNAL') || die();
-
 /**
- * Class to handle AI interactions using OpenAI API.
+ * Class to handle AI interactions for HelpAI.
  */
 class ai_handler {
-
     /** Max bytes of a single PDF attached to OpenAI. */
     const MAX_PDF_BYTES = 15728640; // 15 MB.
 
@@ -46,6 +47,60 @@ class ai_handler {
     /** Seconds for the whole OpenAI request (includes PDF analysis). */
     const REQUEST_TIMEOUT = 90;
 
+    /** Block instance value: inherit the plugin Socratic Tutor Mode setting. */
+    const SOCRATIC_DEFAULT = 'default';
+
+    /**
+     * Whether core_ai generate_text or a legacy OpenAI key is available.
+     *
+     * @return bool
+     */
+    public static function is_ai_configured(): bool {
+        return self::uses_core_ai() || self::has_legacy_openai_key();
+    }
+
+    /**
+     * Whether HelpAI should send generate_text through Moodle core_ai.
+     *
+     * @return bool
+     */
+    public static function uses_core_ai(): bool {
+        return core_ai_client::is_available();
+    }
+
+    /**
+     * Whether a legacy site OpenAI API key is stored.
+     *
+     * @return bool
+     */
+    public static function has_legacy_openai_key(): bool {
+        $apikey = get_config('block_helpai', 'openai_apikey');
+        return !empty($apikey);
+    }
+
+    /**
+     * Whether Socratic Tutor Mode is on for this course.
+     *
+     * A block instance may force the mode on or off. Otherwise the plugin
+     * default is used.
+     *
+     * @param int $courseid Course ID, or 0 for the plugin default only.
+     * @return bool
+     */
+    public static function is_socratic_enabled($courseid = 0): bool {
+        $courseid = (int)$courseid;
+        if ($courseid > 0) {
+            $instancevalue = self::get_instance_socratic_setting($courseid);
+            if ($instancevalue === '1' || $instancevalue === 1 || $instancevalue === true) {
+                return true;
+            }
+            if ($instancevalue === '0' || $instancevalue === 0 || $instancevalue === false) {
+                return false;
+            }
+        }
+        return (bool)get_config('block_helpai', 'socratictutor');
+    }
+
     /**
      * Process a question and return which PDF contains the answer.
      *
@@ -57,12 +112,10 @@ class ai_handler {
      */
     public static function process_question($question, $courseid, $userid, $forceai = false) {
         try {
-            // Check if OpenAI is configured.
-            $apikey = get_config('block_helpai', 'openai_apikey');
-            if (empty($apikey)) {
+            if (!self::is_ai_configured()) {
                 return [
                     'success' => false,
-                    'message' => get_string('ainotenabled', 'block_helpai'),
+                    'message' => get_string('ainotconfigured', 'block_helpai'),
                     'aiused' => false,
                     'outcome' => question_log::OUTCOME_ERROR,
                 ];
@@ -94,7 +147,6 @@ class ai_handler {
 
             // Use AI (either AI-only mode or hybrid fallback).
             return self::process_with_ai($question, $courseid, $userid);
-
         } catch (\Exception $e) {
             return [
                 'success' => false,
@@ -148,33 +200,55 @@ class ai_handler {
             ];
         }
 
+        // Core_ai generate_text accepts a single text prompt, so send extracted text.
+        if (self::uses_core_ai()) {
+            return self::process_with_ai_cached($question, $courseid, $pdfs, $userid);
+        }
+
         // Check search mode.
         $searchmode = get_config('block_helpai', 'searchmode');
 
         if ($searchmode === 'aionly') {
-            return self::process_with_ai_direct($question, $pdfs, $courseid);
+            return self::process_with_ai_direct($question, $pdfs, $courseid, $userid);
         } else {
             // Use cached text content, still limited to visible course PDFs.
-            return self::process_with_ai_cached($question, $courseid, $pdfs);
+            return self::process_with_ai_cached($question, $courseid, $pdfs, $userid);
         }
     }
 
     /**
      * Shared system prompt: stay inside this course and refuse if not in the PDFs.
      *
+     * @param int $courseid Course ID used to resolve Socratic Tutor Mode.
      * @return string
      */
-    private static function get_system_prompt() {
-        return "You are a study assistant for ONE Moodle course. The user message lists EVERY PDF title in this course (the catalogue) and attaches the actual files of the most relevant ones (sometimes none, if the question is general).
+    public static function get_system_prompt($courseid = 0) {
+        $prompt = "You are a study assistant for ONE Moodle course. The user message lists EVERY PDF title "
+            . "in this course (the catalogue) and includes the content of the most relevant ones "
+            . "(sometimes none, if the question is general).\n\n"
+            . "RULES:\n"
+            . "1. Use the supplied PDF content when it is present. "
+            . "File names are the titles of those documents.\n"
+            . "2. If the answer is in a supplied PDF, tell the student WHERE to find it "
+            . "(PDF name, section/chapter). You may briefly summarise what the materials say.\n"
+            . "3. If the answer is clearly in a catalogue PDF whose content was NOT supplied, name that PDF "
+            . "and do not invent its contents.\n"
+            . "4. If the materials do NOT contain the answer, you MUST start your reply with the single word "
+            . "REFUSED on its own first line, then briefly say that the course PDFs do not contain this "
+            . "information. Do not invent. Do not use general knowledge to fill the gap.\n"
+            . "5. Never mention documents that are not in the catalogue.\n"
+            . "6. Reply in the same language as the student's question.\n"
+            . "7. Be a supportive tutor.";
 
-RULES:
-1. Use attached file content when it is present. File names are the titles of those documents.
-2. If the answer is in an attached PDF, tell the student WHERE to find it (PDF name, section/chapter). You may briefly summarise what the materials say.
-3. If the answer is clearly in a catalogue PDF that was NOT attached, name that PDF and do not invent its contents.
-4. If the materials do NOT contain the answer, you MUST start your reply with the single word REFUSED on its own first line, then briefly say that the course PDFs do not contain this information. Do not invent. Do not use general knowledge to fill the gap.
-5. Never mention documents that are not in the catalogue.
-6. Reply in the same language as the student's question.
-7. Be a supportive tutor.";
+        if (self::is_socratic_enabled($courseid)) {
+            $prompt .= "\n\nSOCRATIC TUTOR MODE:\n"
+                . "8. Ground all guidance strictly in this course's visible material and PDFs.\n"
+                . "9. Guide the student with progressive hints, conceptual questions, and step-by-step checks "
+                . "rather than giving direct final answers or solving homework or quiz questions outright.\n"
+                . "10. Politely decline off-syllabus questions and redirect the student back to the course material.";
+        }
+
+        return $prompt;
     }
 
     /**
@@ -200,9 +274,10 @@ RULES:
      * @param string $question User's question.
      * @param array $pdfs Array of PDF information.
      * @param int $courseid Course ID (for the text cache used in ranking).
+     * @param int $userid User ID.
      * @return array Response.
      */
-    private static function process_with_ai_direct($question, $pdfs, $courseid) {
+    private static function process_with_ai_direct($question, $pdfs, $courseid, $userid) {
         $model = get_config('block_helpai', 'openai_model');
         if (empty($model)) {
             $model = 'gpt-4o';
@@ -212,12 +287,12 @@ RULES:
         $selected = pdf_selector::select($pdfs, $question, $cachemap);
 
         $attachfiles = self::model_supports_pdf_files($model);
-        $messages = self::build_direct_ai_messages($question, $pdfs, $selected, $attachfiles);
-        $response = self::call_openai_api($messages, $model);
+        $messages = self::build_direct_ai_messages($question, $pdfs, $selected, $attachfiles, $courseid);
+        $response = self::generate_completion($messages, $courseid, $userid);
 
         if (!$response['success'] && $attachfiles && self::file_input_rejected($response['message'])) {
-            $messages = self::build_direct_ai_messages($question, $pdfs, $selected, false);
-            $response = self::call_openai_api($messages, $model);
+            $messages = self::build_direct_ai_messages($question, $pdfs, $selected, false, $courseid);
+            $response = self::generate_completion($messages, $courseid, $userid);
         }
 
         if (!$response['success']) {
@@ -309,9 +384,10 @@ RULES:
      * @param array $pdfs All visible PDFs (catalogue).
      * @param array $selected PDFs to attach.
      * @param bool $attachfiles Try native PDF file parts.
+     * @param int $courseid Course ID used to resolve Socratic Tutor Mode.
      * @return array
      */
-    public static function build_direct_ai_messages($question, array $pdfs, array $selected, $attachfiles) {
+    public static function build_direct_ai_messages($question, array $pdfs, array $selected, $attachfiles, $courseid = 0) {
         $intro = "Catalogue of PDF resources in THIS Moodle course:\n\n";
         foreach ($pdfs as $idx => $pdf) {
             $intro .= ($idx + 1) . ". " . $pdf['name'] . " (" . $pdf['filename'] . ")\n";
@@ -357,7 +433,7 @@ RULES:
         ];
 
         return [
-            ['role' => 'system', 'content' => self::get_system_prompt()],
+            ['role' => 'system', 'content' => self::get_system_prompt($courseid)],
             ['role' => 'user', 'content' => $parts],
         ];
     }
@@ -371,8 +447,10 @@ RULES:
      */
     public static function format_extracted_text(array $pdf, $text) {
         $text = trim((string)$text);
-        if ($text === '' || $text === get_string('pdftextnotavailable', 'block_helpai')
-                || $text === get_string('pdftoolnotavailable', 'block_helpai')) {
+        if (
+            $text === '' || $text === get_string('pdftextnotavailable', 'block_helpai')
+                || $text === get_string('pdftoolnotavailable', 'block_helpai')
+        ) {
             return "\n--- " . $pdf['name'] . " ---\n(No extracted text; use the attached file if present.)\n";
         }
         if (\core_text::strlen($text) > self::MAX_TEXT_PER_PDF) {
@@ -387,16 +465,17 @@ RULES:
      * @param string $question User's question.
      * @param int $courseid Course ID.
      * @param array $pdfs Array of PDF information.
+     * @param int $userid User ID.
      * @return array Response.
      */
-    private static function process_with_ai_cached($question, $courseid, $pdfs) {
+    private static function process_with_ai_cached($question, $courseid, $pdfs, $userid) {
         $cachemap = pdf_selector::cache_map($courseid, $pdfs);
         $selected = pdf_selector::select($pdfs, $question, $cachemap);
 
         $messages = [];
         $messages[] = [
             'role' => 'system',
-            'content' => self::get_system_prompt(),
+            'content' => self::get_system_prompt($courseid),
         ];
 
         $usermessage = "Catalogue of PDF resources in THIS Moodle course:\n\n";
@@ -410,6 +489,9 @@ RULES:
         $sent = 0;
         foreach ($selected as $pdf) {
             $text = $cachemap[$pdf['cmid']] ?? '';
+            if ($text === '' && !empty($pdf['contenthash'])) {
+                $text = pdf_processor::extract_pdf_text($pdf['contenthash']);
+            }
             $usermessage .= self::format_extracted_text($pdf, $text);
             $sent++;
         }
@@ -425,14 +507,7 @@ RULES:
             'content' => $usermessage,
         ];
 
-        // Get model setting.
-        $model = get_config('block_helpai', 'openai_model');
-        if (empty($model)) {
-            $model = 'gpt-4o';
-        }
-
-        // Call OpenAI API.
-        $response = self::call_openai_api($messages, $model);
+        $response = self::generate_completion($messages, $courseid, $userid);
 
         if (!$response['success']) {
             $response['aiused'] = true;
@@ -542,6 +617,135 @@ RULES:
     }
 
     /**
+     * Send chat messages through core_ai, or the legacy OpenAI key.
+     *
+     * @param array $messages Chat messages with role and content.
+     * @param int $courseid Course ID.
+     * @param int $userid User ID.
+     * @return array{success:bool,response?:string,message?:string}
+     */
+    public static function generate_completion(array $messages, $courseid, $userid) {
+        if (self::uses_core_ai()) {
+            $context = \context_course::instance((int)$courseid);
+            return core_ai_client::generate_text(
+                (int)$context->id,
+                (int)$userid,
+                self::flatten_messages($messages)
+            );
+        }
+
+        if (!self::has_legacy_openai_key()) {
+            return [
+                'success' => false,
+                'message' => get_string('ainotconfigured', 'block_helpai'),
+            ];
+        }
+
+        $model = get_config('block_helpai', 'openai_model');
+        if (empty($model)) {
+            $model = 'gpt-4o';
+        }
+        return self::call_openai_api($messages, $model);
+    }
+
+    /**
+     * Flatten chat messages into one core_ai prompttext string.
+     *
+     * generate_text accepts a single prompt. File parts are omitted because
+     * core_ai cannot attach PDFs; callers send extracted text instead.
+     *
+     * @param array $messages Chat messages.
+     * @return string
+     */
+    public static function flatten_messages(array $messages): string {
+        $parts = [];
+        foreach ($messages as $message) {
+            $role = $message['role'] ?? 'user';
+            $text = self::message_content_to_text($message['content'] ?? '');
+            if ($text === '') {
+                continue;
+            }
+            if ($role === 'system') {
+                $parts[] = "[System instructions]\n" . $text;
+            } else if ($role === 'assistant') {
+                $parts[] = "Assistant:\n" . $text;
+            } else {
+                $parts[] = "User:\n" . $text;
+            }
+        }
+        $parts[] = 'Assistant:';
+        return implode("\n\n", $parts);
+    }
+
+    /**
+     * Convert a chat content value to plain text.
+     *
+     * @param mixed $content String or list of content parts.
+     * @return string
+     */
+    public static function message_content_to_text($content): string {
+        if (is_string($content)) {
+            return $content;
+        }
+        if (!is_array($content)) {
+            return '';
+        }
+        $chunks = [];
+        foreach ($content as $part) {
+            if (!is_array($part)) {
+                continue;
+            }
+            if (($part['type'] ?? '') === 'text' && isset($part['text'])) {
+                $chunks[] = (string)$part['text'];
+            }
+        }
+        return implode("\n", $chunks);
+    }
+
+    /**
+     * Read the Socratic Tutor Mode value stored on the course block instance.
+     *
+     * @param int $courseid Course ID.
+     * @return string|null Instance value, or null when the block is missing or inherits the default.
+     */
+    private static function get_instance_socratic_setting($courseid) {
+        global $DB;
+
+        $context = \context_course::instance((int)$courseid, IGNORE_MISSING);
+        if (!$context) {
+            return null;
+        }
+
+        $instance = $DB->get_record('block_instances', [
+            'blockname' => 'helpai',
+            'parentcontextid' => $context->id,
+            'pagetypepattern' => 'course-view-*',
+        ], '*', IGNORE_MULTIPLE);
+
+        if (!$instance) {
+            $instance = $DB->get_record('block_instances', [
+                'blockname' => 'helpai',
+                'parentcontextid' => $context->id,
+            ], '*', IGNORE_MULTIPLE);
+        }
+
+        if (!$instance || empty($instance->configdata)) {
+            return null;
+        }
+
+        $config = unserialize_object(base64_decode($instance->configdata));
+        if (!is_object($config) || !isset($config->socratictutor)) {
+            return null;
+        }
+
+        $value = $config->socratictutor;
+        if ($value === self::SOCRATIC_DEFAULT || $value === '' || $value === null) {
+            return null;
+        }
+        return $value;
+    }
+
+    /**
      * Parse AI response to extract PDF references.
      *
      * @param string $response AI response text.
@@ -603,27 +807,24 @@ RULES:
      * @return array{messages:array,usable:bool}
      */
     public static function build_schema_messages(array $pdf, $attachfiles) {
-        $system = "Eres un asistente especializado en crear esquemas/resúmenes estructurados de documentos PDF académicos.
-
-Tu tarea es analizar el contenido del PDF y crear un esquema detallado y estructurado que incluya:
-
-1. **Título del documento**
-2. **Introducción/Resumen general** (2-3 líneas)
-3. **Estructura principal**:
-   - Capítulos o secciones principales
-   - Subsecciones importantes
-   - Temas clave tratados en cada sección
-4. **Conceptos importantes** mencionados
-5. **Conclusiones** (si las hay)
-
-Formato del esquema:
-- Usa encabezados claros (con ##, ###)
-- Usa listas numeradas para capítulos y viñetas para subsecciones
-- Sé específico sobre QUÉ se trata en cada sección
-- Incluye detalles que ayuden al estudiante a navegar el documento
-- Usa un lenguaje claro y conciso en el mismo idioma del documento
-
-El esquema debe ser lo suficientemente detallado para que un estudiante entienda la estructura completa del documento sin tenerlo que leer completo.";
+        $system = "Eres un asistente especializado en crear esquemas/resúmenes estructurados de documentos PDF académicos.\n\n"
+            . "Tu tarea es analizar el contenido del PDF y crear un esquema detallado y estructurado que incluya:\n\n"
+            . "1. **Título del documento**\n"
+            . "2. **Introducción/Resumen general** (2-3 líneas)\n"
+            . "3. **Estructura principal**:\n"
+            . "   - Capítulos o secciones principales\n"
+            . "   - Subsecciones importantes\n"
+            . "   - Temas clave tratados en cada sección\n"
+            . "4. **Conceptos importantes** mencionados\n"
+            . "5. **Conclusiones** (si las hay)\n\n"
+            . "Formato del esquema:\n"
+            . "- Usa encabezados claros (con ##, ###)\n"
+            . "- Usa listas numeradas para capítulos y viñetas para subsecciones\n"
+            . "- Sé específico sobre QUÉ se trata en cada sección\n"
+            . "- Incluye detalles que ayuden al estudiante a navegar el documento\n"
+            . "- Usa un lenguaje claro y conciso en el mismo idioma del documento\n\n"
+            . "El esquema debe ser lo suficientemente detallado para que un estudiante entienda "
+            . "la estructura completa del documento sin tenerlo que leer completo.";
 
         $intro = "Por favor, genera un esquema detallado del siguiente documento PDF:\n\n" .
             "Nombre: {$pdf['name']}\n" .
@@ -674,12 +875,10 @@ El esquema debe ser lo suficientemente detallado para que un estudiante entienda
         global $USER;
 
         try {
-            // Check if OpenAI is configured.
-            $apikey = get_config('block_helpai', 'openai_apikey');
-            if (empty($apikey)) {
+            if (!self::is_ai_configured()) {
                 return [
                     'success' => false,
-                    'message' => get_string('ainotenabled', 'block_helpai'),
+                    'message' => get_string('ainotconfigured', 'block_helpai'),
                 ];
             }
 
@@ -706,7 +905,8 @@ El esquema debe ser lo suficientemente detallado para que un estudiante entienda
                 $model = 'gpt-4o';
             }
 
-            $attachfiles = self::model_supports_pdf_files($model)
+            $attachfiles = !self::uses_core_ai()
+                && self::model_supports_pdf_files($model)
                 && self::can_attach_pdf((int)$targetpdf['filesize'], 0);
             $built = self::build_schema_messages($targetpdf, $attachfiles);
             if (!$built['usable']) {
@@ -716,7 +916,7 @@ El esquema debe ser lo suficientemente detallado para que un estudiante entienda
                 ];
             }
 
-            $result = self::call_openai_api($built['messages'], $model);
+            $result = self::generate_completion($built['messages'], $courseid, $USER->id);
 
             if (!$result['success'] && $attachfiles && self::file_input_rejected($result['message'] ?? '')) {
                 $built = self::build_schema_messages($targetpdf, false);
@@ -726,7 +926,7 @@ El esquema debe ser lo suficientemente detallado para que un estudiante entienda
                         'message' => get_string('pdftextnotavailable', 'block_helpai'),
                     ];
                 }
-                $result = self::call_openai_api($built['messages'], $model);
+                $result = self::generate_completion($built['messages'], $courseid, $USER->id);
             }
 
             if ($result['success']) {
@@ -741,7 +941,6 @@ El esquema debe ser lo suficientemente detallado para que un estudiante entienda
                 'success' => false,
                 'message' => $result['message'] ?? get_string('aierror', 'block_helpai'),
             ];
-
         } catch (\Exception $e) {
             return [
                 'success' => false,

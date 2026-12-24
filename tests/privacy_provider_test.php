@@ -33,9 +33,8 @@ defined('MOODLE_INTERNAL') || die();
  */
 #[CoversClass(provider::class)]
 final class privacy_provider_test extends \core_privacy\tests\provider_testcase {
-
     /**
-     * Local tables and the OpenAI external location are declared.
+     * Local tables and the core_ai / legacy OpenAI external locations are declared.
      */
     public function test_get_metadata_declares_openai(): void {
         $collection = provider::get_metadata(new collection('block_helpai'));
@@ -43,6 +42,7 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
 
         $tables = [];
         $openai = null;
+        $coreai = null;
         foreach ($items as $item) {
             if ($item instanceof database_table) {
                 $tables[] = $item->get_name();
@@ -50,11 +50,20 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
             if ($item instanceof external_location && $item->get_name() === 'openai') {
                 $openai = $item;
             }
+            if ($item instanceof external_location && $item->get_name() === 'core_ai') {
+                $coreai = $item;
+            }
         }
 
         $this->assertContains('block_helpai_history', $tables);
         $this->assertContains('block_helpai_questions', $tables);
-        $this->assertNotNull($openai, 'OpenAI must be declared as an external location');
+        $this->assertNotNull($coreai, 'Moodle core_ai must be declared as an external location');
+        $this->assertNotNull($openai, 'Legacy OpenAI must be declared as an external location');
+
+        $coreaifields = $coreai->get_privacy_fields();
+        $this->assertArrayHasKey('prompttext', $coreaifields);
+        $this->assertArrayHasKey('userid', $coreaifields);
+        $this->assertSame('privacy:metadata:coreai', $coreai->get_summary());
 
         $fields = $openai->get_privacy_fields();
         $this->assertArrayHasKey('prompttext', $fields);
@@ -63,6 +72,9 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
         $this->assertSame('privacy:metadata:openai', $openai->get_summary());
 
         // Strings used as identifiers must exist (Moodle debugging flags invalid ones).
+        $this->assertNotEmpty(get_string('privacy:metadata:coreai', 'block_helpai'));
+        $this->assertNotEmpty(get_string('privacy:metadata:coreai:prompttext', 'block_helpai'));
+        $this->assertNotEmpty(get_string('privacy:metadata:coreai:userid', 'block_helpai'));
         $this->assertNotEmpty(get_string('privacy:metadata:openai', 'block_helpai'));
         $this->assertNotEmpty(get_string('privacy:metadata:openai:prompttext', 'block_helpai'));
         $this->assertNotEmpty(get_string('privacy:metadata:openai:pdfs', 'block_helpai'));

@@ -22,8 +22,14 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+/**
+ * HelpAI course block.
+ *
+ * @package    block_helpai
+ * @copyright  2025–2026 Sergio Comerón
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
 class block_helpai extends block_base {
-
     /**
      * Initialize the block.
      */
@@ -37,8 +43,6 @@ class block_helpai extends block_base {
      * @return stdClass The block content.
      */
     public function get_content() {
-        global $PAGE;
-
         if ($this->content !== null) {
             return $this->content;
         }
@@ -60,12 +64,12 @@ class block_helpai extends block_base {
         $courseid = $context->instanceid;
 
         // Initialize JavaScript modules.
-        $PAGE->requires->js_call_amd('block_helpai/chat', 'init', [[
+        $this->page->requires->js_call_amd('block_helpai/chat', 'init', [[
             'courseid' => (int)$courseid,
             'contextid' => (int)$this->context->id,
         ]]);
 
-        $PAGE->requires->js_call_amd('block_helpai/schemas', 'init', [[
+        $this->page->requires->js_call_amd('block_helpai/schemas', 'init', [[
             'courseid' => (int)$courseid,
             'contextid' => (int)$this->context->id,
         ]]);

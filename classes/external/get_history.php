@@ -34,7 +34,6 @@ use core_external\external_multiple_structure;
  * External service to get chat history.
  */
 class get_history extends external_api {
-
     /**
      * Returns description of method parameters.
      *

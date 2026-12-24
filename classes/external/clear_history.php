@@ -33,7 +33,6 @@ use core_external\external_single_structure;
  * External service to clear chat history.
  */
 class clear_history extends external_api {
-
     /**
      * Returns description of method parameters.
      *
