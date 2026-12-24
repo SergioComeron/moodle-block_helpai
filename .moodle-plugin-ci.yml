@@ -1,0 +1,8 @@
+# Ignore generated AMD bundles and third-party trees during CI file scans.
+# phpcs already checks PHP only; these paths keep phplint/phpcs from picking up
+# anything under amd/build, thirdparty, or vendor.
+filter:
+  notPaths:
+    - amd/build
+    - thirdparty
+    - vendor

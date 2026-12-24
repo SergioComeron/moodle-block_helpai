@@ -20,9 +20,6 @@ use block_helpai\privacy\provider;
 use core_privacy\local\metadata\collection;
 use core_privacy\local\metadata\types\database_table;
 use core_privacy\local\metadata\types\external_location;
-use PHPUnit\Framework\Attributes\CoversClass;
-
-defined('MOODLE_INTERNAL') || die();
 
 /**
  * Privacy metadata tests for HelpAI.
@@ -30,8 +27,8 @@ defined('MOODLE_INTERNAL') || die();
  * @package    block_helpai
  * @copyright  2025–2026 Sergio Comerón
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \block_helpai\privacy\provider
  */
-#[CoversClass(provider::class)]
 final class privacy_provider_test extends \core_privacy\tests\provider_testcase {
     /**
      * Local tables and the core_ai / legacy OpenAI external locations are declared.
