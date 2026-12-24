@@ -72,7 +72,20 @@ class block_helpai extends block_base {
             'userid' => (int)$USER->id,
             'requirepolicy' => \block_helpai\ai_handler::uses_core_ai(),
         ];
-        $this->page->requires->strings_for_js(['aiusernotaccepted'], 'block_helpai');
+        $this->page->requires->strings_for_js([
+            'aiusernotaccepted',
+            'confirmclearhistory',
+            'generate_schema',
+            'generated_on',
+            'generating_schema',
+            'historycleared',
+            'loading_pdfs',
+            'no_pdfs_in_course',
+            'regenerate_schema',
+            'schema_for',
+            'schema_generation_failed',
+            'view_schema',
+        ], 'block_helpai');
 
         // Initialize JavaScript modules.
         $this->page->requires->js_call_amd('block_helpai/chat', 'init', [$jsconfig]);
