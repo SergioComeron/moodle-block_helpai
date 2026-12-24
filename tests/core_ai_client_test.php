@@ -16,18 +16,14 @@
 
 namespace block_helpai;
 
-use PHPUnit\Framework\Attributes\CoversClass;
-
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Tests for the Moodle core_ai generate_text client.
  *
  * @package    block_helpai
  * @copyright  2025–2026 Sergio Comerón
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \block_helpai\core_ai_client
  */
-#[CoversClass(core_ai_client::class)]
 final class core_ai_client_test extends \advanced_testcase {
     /**
      * Clear the test handler after each test.

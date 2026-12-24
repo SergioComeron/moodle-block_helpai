@@ -16,18 +16,14 @@
 
 namespace block_helpai;
 
-use PHPUnit\Framework\Attributes\CoversClass;
-
-defined('MOODLE_INTERNAL') || die();
-
 /**
  * Tests for ranking which PDFs to send to OpenAI.
  *
  * @package    block_helpai
  * @copyright  2025–2026 Sergio Comerón
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \block_helpai\pdf_selector
  */
-#[CoversClass(pdf_selector::class)]
 final class pdf_selector_test extends \advanced_testcase {
     /**
      * Fold accents so "América" matches "America".
