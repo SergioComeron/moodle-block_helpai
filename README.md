@@ -58,7 +58,7 @@ Worked examples (order of magnitude, not a quote):
 - **If everyone hits the default cap of 20/day:** 100 students × 20 × $0.15 = **$300/day**. Unlikely, but that is why the cap exists.
 - Teachers with `block/helpai:viewhistory` are **not** capped; they can spend more.
 
-What actually limits spend today: daily cap (default 20), max 3 PDFs per ask, 20 MB total, and hybrid mode (local search first, no OpenAI when keywords hit). There is **no token dashboard** in the plugin; use the OpenAI usage page.
+What actually limits spend today: daily cap (default 20), max 3 PDFs per ask, 20 MB total, and hybrid mode (local search first; a keyword hit can answer with ranked PDFs and snippets and skip the AI provider). There is **no token dashboard** in the plugin; use the OpenAI usage page.
 
 ---
 
@@ -69,7 +69,7 @@ Students are limited to a number of questions **per user, per course, per day**.
 - Admin setting: **Daily questions per student** (`block_helpai/dailylimit`).
 - Default: **20**. Set to **0** for no limit.
 - Enforced on the server **before** the AI provider is called.
-- Hitting the cap returns a translated error (English and Spanish).
+- Hitting the cap returns a translated error. English ships in `lang/en`; other languages come from AMOS.
 - **Teachers, editing teachers and managers are not subject to this cap.** Anyone with `block/helpai:viewhistory` is exempt. That is the Moodle-idiomatic option: the same roles that can read the course question log are not blocked as students.
 
 The day boundary uses the current user’s midnight (`usergetmidnight`).
@@ -105,16 +105,21 @@ Students still have a personal chat history (`block_helpai_history`) they can cl
 
 - Chat UI for questions about course PDFs
 - Two search modes:
-  - **AI only** (default): list every PDF title, then attach only the most relevant files (default 3, 20 MB total). GPT-4o / GPT-4 Turbo. No `pdftotext` required. If the model rejects file input, falls back to extracted text.
-  - **Hybrid**: local keyword search first, then AI with extracted text. Requires `pdftotext` for indexing.
-- PDF schemas/outlines: attach the PDF (AI-only) or use extracted text (hybrid); no longer require the text cache
+  - **AI only** (default): list every visible PDF title, then send only the most relevant files or extracts (default 3, 20 MB total). With the legacy OpenAI key, GPT-4o / GPT-4 Turbo can receive PDF files; if the model rejects file input, HelpAI falls back to extracted text.
+  - **Hybrid**: local keyword search ranks indexed PDFs for this user. On a hit, HelpAI returns the matching PDF titles and short snippets **without** calling the AI provider. If local search finds nothing useful, AI answers from extracted text. Indexing needs extractable PDF text (`pdftotext` or the PHP fallback).
+- **Moodle `core_ai` always sends extracted PDF text**, in both search modes. `generate_text` accepts a single text prompt, so image-only PDFs with no extractable text cannot ground an answer.
+- PDF schemas/outlines are stored **once per course module** and reused by everyone in the course. Generate and view still check **that user’s** PDF visibility (`uservisible` + `mod/resource:view`). A hidden PDF’s schema is not shown.
 - Daily student cap and teacher question log (1.5.0)
+
+## Translations
+
+The plugin ships **only** `lang/en/`. Other languages are maintained in [AMOS](https://lang.moodle.org/) and installed with Moodle language packs. Do not add `lang/es/` or other locale folders to this repository.
 
 ## Requirements
 
 - Moodle 4.5 to 5.3
 - A configured Moodle AI provider with **Generate text** enabled, or a legacy site OpenAI API key
-- Optional, hybrid mode and `core_ai` text grounding: `pdftotext` (poppler-utils). A PHP fallback extractor is used when `pdftotext` is missing.
+- Extractable PDF text when using `core_ai` or hybrid mode: `pdftotext` (poppler-utils). A PHP fallback extractor is used when `pdftotext` is missing.
 
 ## Installation
 
@@ -124,7 +129,7 @@ Students still have a personal chat history (`block_helpai_history`) they can cl
 4. Optionally enable **Socratic Tutor Mode** in the plugin settings or on the block instance
 5. Turn editing on in a course and add the **HelpAI** block
 
-### pdftotext (hybrid mode only)
+### pdftotext (`core_ai` and hybrid mode)
 
 ```bash
 # Ubuntu/Debian
@@ -167,9 +172,16 @@ Daily at 02:00 the plugin indexes new course PDFs (hybrid cache). Manual run:
 php admin/cli/scheduled_task.php --execute='\\block_helpai\\task\\index_pdfs'
 ```
 
+## Documentation
+
+- [AGENTS.md](AGENTS.md) — contributor / agent guide, branching, verify commands
+- [docs/PRODUCT.md](docs/PRODUCT.md) — product overview
+- [docs/DESIGN.md](docs/DESIGN.md) — Boost / Bootstrap UI tokens
+- [docs/SECURITY.md](docs/SECURITY.md) — threat model
+
 ## Licence
 
-GPL v3 or later.
+GNU GPL v3 or later. See [LICENSE](LICENSE).
 
 ## Credits
 
