@@ -32,6 +32,26 @@ require_once($CFG->dirroot . '/mod/resource/lib.php');
  * Class to handle PDF resources in a course.
  */
 class pdf_processor {
+    /** MIME types Moodle may store for PDF resource files. */
+    const PDF_MIMETYPES = [
+        'application/pdf',
+        'application/x-pdf',
+        'application/acrobat',
+        'applications/vnd.pdf',
+        'text/pdf',
+        'text/x-pdf',
+    ];
+
+    /**
+     * Whether a stored MIME type is a PDF.
+     *
+     * @param string|null $mimetype File MIME type.
+     * @return bool
+     */
+    public static function is_pdf_mimetype($mimetype): bool {
+        return in_array(strtolower((string)$mimetype), self::PDF_MIMETYPES, true);
+    }
+
     /**
      * Get PDF resources from a course.
      *
@@ -53,6 +73,8 @@ class pdf_processor {
         $pdfs = [];
 
         // Get resource PDFs that belong to this course only.
+        [$mimesql, $mimeparams] = $DB->get_in_or_equal(self::PDF_MIMETYPES, SQL_PARAMS_NAMED, 'mime');
+
         $sql = "SELECT r.id, r.name, cm.id as cmid, f.id as fileid,
                        f.filename, f.contenthash, f.filesize
                 FROM {resource} r
@@ -62,16 +84,17 @@ class pdf_processor {
                 JOIN {files} f ON f.contextid = ctx.id
                 WHERE cm.course = :courseid
                 AND m.name = 'resource'
+                AND cm.deletioninprogress = 0
                 AND f.component = 'mod_resource'
                 AND f.filearea = 'content'
                 AND f.filename != '.'
-                AND f.mimetype = 'application/pdf'
+                AND f.mimetype $mimesql
                 ORDER BY r.name";
 
-        $params = [
+        $params = array_merge([
             'courseid' => $courseid,
             'contextlevel' => CONTEXT_MODULE,
-        ];
+        ], $mimeparams);
 
         $resources = $DB->get_records_sql($sql, $params);
 
@@ -125,9 +148,47 @@ class pdf_processor {
     }
 
     /**
+     * Whether this course-module PDF is currently visible to the user.
+     *
+     * @param int $courseid Course ID.
+     * @param int $cmid Course module ID.
+     * @param int $userid User ID.
+     * @return bool
+     */
+    public static function is_pdf_visible($courseid, $cmid, $userid): bool {
+        $cmid = (int)$cmid;
+        foreach (self::get_course_pdfs($courseid, $userid) as $pdf) {
+            if ((int)$pdf['cmid'] === $cmid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Visible PDF row for a course module, or null.
+     *
+     * @param int $courseid Course ID.
+     * @param int $cmid Course module ID.
+     * @param int $userid User ID.
+     * @return array|null
+     */
+    public static function get_visible_pdf($courseid, $cmid, $userid) {
+        $cmid = (int)$cmid;
+        foreach (self::get_course_pdfs($courseid, $userid) as $pdf) {
+            if ((int)$pdf['cmid'] === $cmid) {
+                return $pdf;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Stored file for a course PDF row from get_course_pdfs().
      *
-     * @param array $pdf PDF info (fileid and/or contenthash).
+     * Content-hash fallback is limited to mod_resource / content in the module context.
+     *
+     * @param array $pdf PDF info (fileid, cmid and/or contenthash).
      * @return \stored_file|null
      */
     public static function get_stored_file(array $pdf) {
@@ -136,17 +197,33 @@ class pdf_processor {
         $fs = get_file_storage();
         if (!empty($pdf['fileid'])) {
             $stored = $fs->get_file_by_id((int)$pdf['fileid']);
-            if ($stored) {
+            if ($stored && $stored->get_component() === 'mod_resource' && $stored->get_filearea() === 'content') {
                 return $stored;
             }
         }
-        if (empty($pdf['contenthash'])) {
+
+        $contextid = 0;
+        if (!empty($pdf['cmid'])) {
+            $context = \context_module::instance((int)$pdf['cmid'], IGNORE_MISSING);
+            if ($context) {
+                $contextid = (int)$context->id;
+            }
+        }
+        if ($contextid <= 0 || empty($pdf['contenthash'])) {
             return null;
         }
+
         $record = $DB->get_record_select(
             'files',
-            'contenthash = :hash AND filename <> :dot AND filesize > 0',
-            ['hash' => $pdf['contenthash'], 'dot' => '.'],
+            'contenthash = :hash AND filename <> :dot AND filesize > 0
+             AND component = :component AND filearea = :filearea AND contextid = :contextid',
+            [
+                'hash' => $pdf['contenthash'],
+                'dot' => '.',
+                'component' => 'mod_resource',
+                'filearea' => 'content',
+                'contextid' => $contextid,
+            ],
             '*',
             IGNORE_MULTIPLE
         );
@@ -156,11 +233,20 @@ class pdf_processor {
     /**
      * Extract text content from a PDF file.
      *
-     * @param string $contenthash File content hash.
+     * @param string|array $pdforhash PDF row from get_course_pdfs(), or a content hash with cmid.
+     * @param int $cmid Course module ID when the first argument is a content hash.
      * @return string Extracted text content.
      */
-    public static function extract_pdf_text($contenthash) {
-        $storedfile = self::get_stored_file(['contenthash' => $contenthash]);
+    public static function extract_pdf_text($pdforhash, $cmid = 0) {
+        if (is_array($pdforhash)) {
+            $pdf = $pdforhash;
+        } else {
+            $pdf = [
+                'contenthash' => $pdforhash,
+                'cmid' => (int)$cmid,
+            ];
+        }
+        $storedfile = self::get_stored_file($pdf);
 
         if (!$storedfile) {
             return '';
@@ -435,7 +521,7 @@ class pdf_processor {
 
             // For now, we'll include basic info.
             // In production, you might want to extract and index PDF content.
-            $text = self::extract_pdf_text($pdf['contenthash']);
+            $text = self::extract_pdf_text($pdf);
             $summary .= substr($text, 0, 1000) . "...\n\n";
         }
 

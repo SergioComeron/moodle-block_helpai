@@ -125,5 +125,34 @@ function xmldb_block_helpai_upgrade($oldversion) {
         upgrade_block_savepoint(true, 2026081900, 'helpai');
     }
 
+    if ($oldversion < 2026122500) {
+        // Store the PDF content hash on saved schemas so a replaced file invalidates the outline.
+        $table = new xmldb_table('block_helpai_schemas');
+        $field = new xmldb_field('contenthash', XMLDB_TYPE_CHAR, '40', null, null, null, null, 'outline');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        // The same PDF bytes may appear in more than one course or resource.
+        $table = new xmldb_table('block_helpai_pdf_cache');
+        $index = new xmldb_index('contenthash', XMLDB_INDEX_UNIQUE, ['contenthash']);
+        if ($dbman->index_exists($table, $index)) {
+            $dbman->drop_index($table, $index);
+        }
+
+        $index = new xmldb_index('courseid_cmid', XMLDB_INDEX_UNIQUE, ['courseid', 'cmid']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        $index = new xmldb_index('contenthash_idx', XMLDB_INDEX_NOTUNIQUE, ['contenthash']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        // Helpai savepoint reached.
+        upgrade_block_savepoint(true, 2026122500, 'helpai');
+    }
+
     return true;
 }

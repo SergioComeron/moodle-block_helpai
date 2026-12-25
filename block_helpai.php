@@ -71,6 +71,7 @@ class block_helpai extends block_base {
             'blockinstanceid' => (int)$this->instance->id,
             'userid' => (int)$USER->id,
             'requirepolicy' => \block_helpai\ai_handler::uses_core_ai(),
+            'canregenerate' => has_capability('block/helpai:viewhistory', $context),
         ];
         $this->page->requires->strings_for_js([
             'aiusernotaccepted',

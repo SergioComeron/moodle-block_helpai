@@ -24,9 +24,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2026122403;        // The current plugin version (Date: YYYYMMDDXX).
+$plugin->version   = 2026122500;        // The current plugin version (Date: YYYYMMDDXX).
 $plugin->requires  = 2024100100;        // Requires Moodle 4.5 or later.
 $plugin->supported = [405, 503];        // Moodle 4.5 to 5.3.
 $plugin->component = 'block_helpai';    // Full name of the plugin (used for diagnostics).
 $plugin->maturity  = MATURITY_BETA;
-$plugin->release   = '1.6.3';
+$plugin->release   = '1.7.0';

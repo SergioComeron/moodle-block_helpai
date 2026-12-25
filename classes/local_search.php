@@ -64,31 +64,59 @@ class local_search {
             ];
         }
 
-        // Format response.
+        // Format response with ranked PDFs and a short snippet from each match.
         $topresults = array_slice($results, 0, 3); // Top 3 results.
         $pdflist = [];
 
         foreach ($topresults as $result) {
+            $snippet = self::snippet_for_result($result, $keywords);
             $pdflist[] = [
                 'name' => $result->pdfname,
                 'filename' => $result->filename,
                 'cmid' => $result->cmid,
                 'score' => $result->score,
+                'snippet' => $snippet,
             ];
         }
 
-        // Build message.
+        // Build message with titles and extracted snippets, not titles alone.
         $message = get_string('foundinfo', 'block_helpai') . "\n\n";
         foreach ($pdflist as $idx => $pdf) {
             $message .= ($idx + 1) . ". " . $pdf['name'] . "\n";
+            if ($pdf['snippet'] !== '') {
+                $message .= $pdf['snippet'] . "\n";
+            }
+            $message .= "\n";
         }
 
         return [
             'success' => true,
-            'message' => $message,
+            'message' => trim($message),
             'pdfs' => $pdflist,
             'needsai' => false,
         ];
+    }
+
+    /**
+     * Rank visible cached PDFs for a question without building a student-facing answer.
+     *
+     * Hybrid mode uses this list to choose which extracts to send to the model.
+     *
+     * @param string $question User's question.
+     * @param int $courseid Course ID.
+     * @param int|null $userid Asking user.
+     * @return array Ranked cache rows.
+     */
+    public static function rank_pdfs($question, $courseid, $userid = null) {
+        $keywords = self::extract_keywords($question);
+        if (empty($keywords)) {
+            return [];
+        }
+        $visiblecmids = null;
+        if ($userid) {
+            $visiblecmids = array_values(pdf_processor::get_visible_pdf_cmids($courseid, $userid));
+        }
+        return self::search_in_cache($keywords, $courseid, $visiblecmids);
     }
 
     /**
@@ -102,7 +130,7 @@ class local_search {
         $text = \core_text::strtolower($question);
 
         // Remove special characters.
-        $text = preg_replace('/[^a-z0-9\s\u00C0-\u00FF]/u', ' ', $text);
+        $text = preg_replace('/[^a-z0-9\s\x{00C0}-\x{00FF}]/u', ' ', $text);
 
         // Split by whitespace.
         $words = preg_split('/\s+/', $text, -1, PREG_SPLIT_NO_EMPTY);
@@ -173,17 +201,20 @@ class local_search {
             $params = array_merge($params, $cmparams);
         }
 
-        $sql = "SELECT c.id, c.cmid, c.pdfname, c.filename, c.content,
+        $sql = "SELECT c.id, c.cmid, c.pdfname, c.filename,
                        SUM(i.frequency) as score
                 FROM {block_helpai_pdf_cache} c
                 INNER JOIN {block_helpai_pdf_index} i ON i.cacheid = c.id
                 WHERE c.courseid = :courseid
                 AND i.word $insql
                 $cmsql
-                GROUP BY c.id, c.cmid, c.pdfname, c.filename, c.content
+                GROUP BY c.id, c.cmid, c.pdfname, c.filename
                 ORDER BY score DESC";
 
         $results = $DB->get_records_sql($sql, $params);
+        if (!empty($results)) {
+            $results = self::attach_cached_content($results);
+        }
 
         // If no results from index, try full-text search in content.
         if (empty($results)) {
@@ -253,5 +284,61 @@ class local_search {
         $keywords = self::extract_keywords($question);
 
         return count($keywords) > 0;
+    }
+
+    /**
+     * Load cached extracts for ranked rows without grouping on TEXT columns.
+     *
+     * @param array $results Ranked cache rows keyed by id.
+     * @return array
+     */
+    private static function attach_cached_content(array $results) {
+        global $DB;
+
+        $ids = array_keys($results);
+        if (empty($ids)) {
+            return $results;
+        }
+        [$insql, $params] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
+        $contents = $DB->get_records_select('block_helpai_pdf_cache', "id $insql", $params, '', 'id, content');
+        foreach ($results as $id => $result) {
+            $result->content = $contents[$id]->content ?? '';
+        }
+        return $results;
+    }
+
+    /**
+     * Short extract around the first keyword hit.
+     *
+     * @param \stdClass $result Cache row with content.
+     * @param array $keywords Question keywords.
+     * @return string
+     */
+    private static function snippet_for_result($result, array $keywords) {
+        $content = trim((string)($result->content ?? ''));
+        if ($content === '') {
+            return '';
+        }
+        $haystack = \core_text::strtolower($content);
+        $pos = false;
+        foreach ($keywords as $keyword) {
+            $found = \core_text::strpos($haystack, $keyword);
+            if ($found !== false) {
+                $pos = $found;
+                break;
+            }
+        }
+        if ($pos === false) {
+            return \core_text::substr($content, 0, 280);
+        }
+        $start = max(0, $pos - 80);
+        $snippet = \core_text::substr($content, $start, 280);
+        if ($start > 0) {
+            $snippet = '…' . $snippet;
+        }
+        if (\core_text::strlen($content) > $start + 280) {
+            $snippet .= '…';
+        }
+        return trim($snippet);
     }
 }

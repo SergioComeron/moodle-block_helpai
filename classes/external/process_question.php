@@ -45,7 +45,7 @@ class process_question extends external_api {
     public static function execute_parameters() {
         return new external_function_parameters([
             'courseid' => new external_value(PARAM_INT, 'Course ID'),
-            'question' => new external_value(PARAM_TEXT, 'User question'),
+            'question' => new external_value(PARAM_RAW, 'User question'),
             'blockinstanceid' => new external_value(
                 PARAM_INT,
                 'HelpAI block instance ID',
@@ -73,6 +73,10 @@ class process_question extends external_api {
             'blockinstanceid' => $blockinstanceid,
         ]);
 
+        if (\core_text::strlen($params['question']) > ai_handler::MAX_QUESTION_CHARS) {
+            throw new \invalid_parameter_exception(get_string('questiontoolong', 'block_helpai'));
+        }
+
         // Check capabilities.
         $context = \context_course::instance($params['courseid']);
         self::validate_context($context);
@@ -87,82 +91,95 @@ class process_question extends external_api {
             ];
         }
 
-        // Enforce the student daily cap before calling the AI provider.
-        if (question_log::has_reached_daily_limit($USER->id, $params['courseid'], $context)) {
-            $limit = question_log::get_daily_limit();
-            $message = get_string('dailylimitreached', 'block_helpai', $limit);
-            question_log::log(
-                $USER->id,
-                $params['courseid'],
-                $params['question'],
-                $message,
-                false,
-                question_log::OUTCOME_LIMIT_HIT
-            );
+        $lock = question_log::acquire_daily_lock($USER->id, $params['courseid']);
+        if (!$lock) {
             return [
                 'success' => false,
-                'message' => $message,
+                'message' => get_string('aierror', 'block_helpai'),
                 'pdfs' => [],
             ];
         }
 
-        // Save user question to personal chat history.
-        $userhistory = new \stdClass();
-        $userhistory->userid = $USER->id;
-        $userhistory->courseid = $params['courseid'];
-        $userhistory->role = 'user';
-        $userhistory->message = $params['question'];
-        $userhistory->timecreated = time();
-        $DB->insert_record('block_helpai_history', $userhistory);
+        try {
+            // Enforce the student daily cap before calling the AI provider.
+            if (question_log::has_reached_daily_limit($USER->id, $params['courseid'], $context)) {
+                $limit = question_log::get_daily_limit();
+                $message = get_string('dailylimitreached', 'block_helpai', $limit);
+                question_log::log(
+                    $USER->id,
+                    $params['courseid'],
+                    $params['question'],
+                    $message,
+                    false,
+                    question_log::OUTCOME_LIMIT_HIT
+                );
+                return [
+                    'success' => false,
+                    'message' => $message,
+                    'pdfs' => [],
+                ];
+            }
 
-        // Process the question.
-        $result = ai_handler::process_question(
-            $params['question'],
-            $params['courseid'],
-            $USER->id,
-            false,
-            (int)$params['blockinstanceid']
-        );
+            // Save user question to personal chat history.
+            $userhistory = new \stdClass();
+            $userhistory->userid = $USER->id;
+            $userhistory->courseid = $params['courseid'];
+            $userhistory->role = 'user';
+            $userhistory->message = $params['question'];
+            $userhistory->timecreated = time();
+            $DB->insert_record('block_helpai_history', $userhistory);
 
-        // Ensure required fields are present and properly typed.
-        if (!isset($result['success'])) {
-            $result['success'] = false;
+            // Process the question.
+            $result = ai_handler::process_question(
+                $params['question'],
+                $params['courseid'],
+                $USER->id,
+                false,
+                (int)$params['blockinstanceid']
+            );
+
+            // Ensure required fields are present and properly typed.
+            if (!isset($result['success'])) {
+                $result['success'] = false;
+            }
+            if (!isset($result['message'])) {
+                $result['message'] = '';
+            }
+            if (!isset($result['pdfs'])) {
+                $result['pdfs'] = [];
+            }
+            $result['success'] = (bool)$result['success'];
+
+            $outcome = question_log::outcome_from_result($result);
+            $aiused = !empty($result['aiused']);
+
+            question_log::log(
+                $USER->id,
+                $params['courseid'],
+                $params['question'],
+                $result['message'],
+                $aiused,
+                $outcome
+            );
+
+            // Save assistant response to personal chat history.
+            if (!empty($result['message'])) {
+                $assistanthistory = new \stdClass();
+                $assistanthistory->userid = $USER->id;
+                $assistanthistory->courseid = $params['courseid'];
+                $assistanthistory->role = 'assistant';
+                $assistanthistory->message = $result['message'];
+                $assistanthistory->timecreated = time();
+                $DB->insert_record('block_helpai_history', $assistanthistory);
+            }
+
+            // Do not leak internal flags through the webservice return.
+            unset($result['aiused'], $result['outcome']);
+
+            return $result;
+        } finally {
+            $lock->release();
         }
-        if (!isset($result['message'])) {
-            $result['message'] = '';
-        }
-        if (!isset($result['pdfs'])) {
-            $result['pdfs'] = [];
-        }
-        $result['success'] = (bool)$result['success'];
-
-        $outcome = question_log::outcome_from_result($result);
-        $aiused = !empty($result['aiused']);
-
-        question_log::log(
-            $USER->id,
-            $params['courseid'],
-            $params['question'],
-            $result['message'],
-            $aiused,
-            $outcome
-        );
-
-        // Save assistant response to personal chat history.
-        if (!empty($result['message'])) {
-            $assistanthistory = new \stdClass();
-            $assistanthistory->userid = $USER->id;
-            $assistanthistory->courseid = $params['courseid'];
-            $assistanthistory->role = 'assistant';
-            $assistanthistory->message = $result['message'];
-            $assistanthistory->timecreated = time();
-            $DB->insert_record('block_helpai_history', $assistanthistory);
-        }
-
-        // Do not leak internal flags through the webservice return.
-        unset($result['aiused'], $result['outcome']);
-
-        return $result;
     }
 
     /**
@@ -173,7 +190,7 @@ class process_question extends external_api {
     public static function execute_returns() {
         return new external_single_structure([
             'success' => new external_value(PARAM_BOOL, 'Success status'),
-            'message' => new external_value(PARAM_TEXT, 'Response message'),
+            'message' => new external_value(PARAM_RAW, 'Response message'),
             'pdfs' => new external_multiple_structure(
                 new external_single_structure([
                     'name' => new external_value(PARAM_TEXT, 'PDF name'),
