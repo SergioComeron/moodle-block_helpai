@@ -177,6 +177,80 @@ final class external_test extends \advanced_testcase {
         $messages = array_column($history['history'], 'message');
         $this->assertContains('Is x<5 true?', $messages);
         $this->assertContains('When x<5 the inequality holds.', $messages);
+        $this->assertFalse($history['hasmore']);
+    }
+
+    /**
+     * History pages return the most recent turns first and report older pages.
+     */
+    public function test_get_history_paginates_recent_turns_first(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $student] = $this->create_course_with_pdf();
+        $this->setUser($student);
+
+        $base = time() - 100;
+        for ($i = 1; $i <= 25; $i++) {
+            $DB->insert_record('block_helpai_history', (object)[
+                'userid' => $student->id,
+                'courseid' => $course->id,
+                'role' => ($i % 2 === 1) ? 'user' : 'assistant',
+                'message' => 'Turn ' . $i,
+                'timecreated' => $base + $i,
+            ]);
+        }
+
+        $first = get_history::execute($course->id, 10, 0);
+        $this->assertCount(10, $first['history']);
+        $this->assertTrue($first['hasmore']);
+        $this->assertSame('Turn 16', $first['history'][0]['message']);
+        $this->assertSame('Turn 25', $first['history'][9]['message']);
+
+        $second = get_history::execute($course->id, 10, 10);
+        $this->assertCount(10, $second['history']);
+        $this->assertTrue($second['hasmore']);
+        $this->assertSame('Turn 6', $second['history'][0]['message']);
+        $this->assertSame('Turn 15', $second['history'][9]['message']);
+
+        $third = get_history::execute($course->id, 10, 20);
+        $this->assertCount(5, $third['history']);
+        $this->assertFalse($third['hasmore']);
+        $this->assertSame('Turn 1', $third['history'][0]['message']);
+        $this->assertSame('Turn 5', $third['history'][4]['message']);
+    }
+
+    /**
+     * Limit is capped and a missing/zero limit falls back to the default page size.
+     */
+    public function test_get_history_limit_defaults_and_cap(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$course, $student] = $this->create_course_with_pdf();
+        $this->setUser($student);
+
+        $base = time() - 200;
+        for ($i = 1; $i <= 30; $i++) {
+            $DB->insert_record('block_helpai_history', (object)[
+                'userid' => $student->id,
+                'courseid' => $course->id,
+                'role' => 'user',
+                'message' => 'Msg ' . $i,
+                'timecreated' => $base + $i,
+            ]);
+        }
+
+        $defaultpage = get_history::execute($course->id);
+        $this->assertCount(get_history::DEFAULT_LIMIT, $defaultpage['history']);
+        $this->assertTrue($defaultpage['hasmore']);
+        $this->assertSame('Msg 11', $defaultpage['history'][0]['message']);
+        $this->assertSame('Msg 30', $defaultpage['history'][19]['message']);
+
+        $zerolimit = get_history::execute($course->id, 0, 0);
+        $this->assertCount(get_history::DEFAULT_LIMIT, $zerolimit['history']);
+
+        $capped = get_history::execute($course->id, 500, 0);
+        $this->assertCount(30, $capped['history']);
+        $this->assertFalse($capped['hasmore']);
     }
 
     /**

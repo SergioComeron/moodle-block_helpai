@@ -3,7 +3,7 @@
 A Moodle 4.5–5.3 block (`block_helpai`) that lets students ask questions about the PDF resources in **this course**. Text generation goes through Moodle's native AI subsystem (`core_ai` / `generate_text`), so the site uses whichever provider the administrator configured — for example `aiprovider_xai` (Grok). A legacy OpenAI API key remains available only as a fallback when `core_ai` has no generate-text provider. There is no author-side billing, licence server, Stripe integration, or phone-home.
 
 **Owner:** Sergio Comerón  
-**Release:** 1.7.0 (MATURITY_BETA)
+**Release:** 1.8.0 (MATURITY_BETA)
 
 ---
 
