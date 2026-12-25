@@ -1,0 +1,87 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template block_helpai/chat
+
+    HelpAI chat panel.
+
+    Example context (json):
+    {
+        "uniqid": "helpai-1",
+        "canviewhistory": true,
+        "reporturl": "#",
+        "viewquestionlog": "Question log",
+        "clearhistory": "Clear history",
+        "quickactionslabel": "Suggested questions:",
+        "quickactions": [],
+        "loadoldermessages": "Load older messages",
+        "welcomemessage": "Hello!",
+        "questionlabel": "Your question",
+        "askquestion": "Ask your question...",
+        "send": "Send"
+    }
+}}
+<div class="block-helpai-header d-flex flex-wrap justify-content-between align-items-center">
+    {{#canviewhistory}}
+        <a href="{{reporturl}}" class="btn btn-sm btn-secondary block-helpai-report-link">{{viewquestionlog}}</a>
+    {{/canviewhistory}}
+    <div class="block-helpai-header-actions ms-auto ml-auto">
+        <button type="button"
+                id="block-helpai-clear"
+                class="btn btn-sm btn-secondary block-helpai-clear"
+                title="{{clearhistory}}">
+            {{clearhistory}}
+        </button>
+    </div>
+</div>
+
+<div class="block-helpai-quick-actions">
+    <div class="block-helpai-quick-actions-title" id="{{uniqid}}-quick-actions-label">{{quickactionslabel}}</div>
+    <div class="block-helpai-quick-actions-list" role="group" aria-labelledby="{{uniqid}}-quick-actions-label">
+        {{#quickactions}}
+            <button type="button"
+                    class="btn btn-sm btn-outline-primary block-helpai-quick-action"
+                    data-question="{{question}}">
+                {{text}}
+            </button>
+        {{/quickactions}}
+    </div>
+</div>
+
+<div class="block-helpai-messages"
+     id="block-helpai-messages"
+     role="log"
+     aria-live="polite"
+     aria-relevant="additions"
+     aria-atomic="false">
+    <button type="button"
+            class="btn btn-sm btn-outline-secondary block-helpai-load-older d-none"
+            id="block-helpai-load-older"
+            hidden>
+        {{loadoldermessages}}
+    </button>
+    <div class="block-helpai-welcome" id="block-helpai-welcome">{{welcomemessage}}</div>
+</div>
+
+<div class="block-helpai-input-container">
+    <label class="accesshide" for="block-helpai-input">{{questionlabel}}</label>
+    <textarea id="block-helpai-input"
+              class="form-control block-helpai-input"
+              placeholder="{{askquestion}}"
+              rows="2"></textarea>
+    <button type="button" id="block-helpai-send" class="btn btn-primary block-helpai-send">{{send}}</button>
+</div>
