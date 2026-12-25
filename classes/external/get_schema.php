@@ -28,6 +28,7 @@ use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_value;
 use core_external\external_single_structure;
+use block_helpai\pdf_processor;
 
 /**
  * External service to get a saved schema.
@@ -53,7 +54,7 @@ class get_schema extends external_api {
      * @return array Schema data.
      */
     public static function execute($courseid, $cmid) {
-        global $DB;
+        global $DB, $USER;
 
         // Validate parameters.
         $params = self::validate_parameters(self::execute_parameters(), [
@@ -66,20 +67,8 @@ class get_schema extends external_api {
         self::validate_context($context);
         require_capability('block/helpai:askquestion', $context);
 
-        // Get schema.
-        $schema = $DB->get_record('block_helpai_schemas', [
-            'courseid' => $params['courseid'],
-            'cmid' => $params['cmid'],
-        ]);
-
-        if ($schema) {
-            return [
-                'success' => true,
-                'outline' => $schema->outline,
-                'pdfname' => $schema->pdfname,
-                'timecreated' => $schema->timecreated,
-            ];
-        } else {
+        $pdf = pdf_processor::get_visible_pdf($params['courseid'], $params['cmid'], $USER->id);
+        if (!$pdf) {
             return [
                 'success' => false,
                 'outline' => '',
@@ -87,6 +76,28 @@ class get_schema extends external_api {
                 'timecreated' => 0,
             ];
         }
+
+        // Get schema.
+        $schema = $DB->get_record('block_helpai_schemas', [
+            'courseid' => $params['courseid'],
+            'cmid' => $params['cmid'],
+        ]);
+
+        if ($schema && !empty($schema->contenthash) && $schema->contenthash === $pdf['contenthash']) {
+            return [
+                'success' => true,
+                'outline' => $schema->outline,
+                'pdfname' => $schema->pdfname,
+                'timecreated' => $schema->timecreated,
+            ];
+        }
+
+        return [
+            'success' => false,
+            'outline' => '',
+            'pdfname' => '',
+            'timecreated' => 0,
+        ];
     }
 
     /**

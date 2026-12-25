@@ -71,17 +71,18 @@ class get_course_pdfs extends external_api {
         // Get existing schemas.
         $schemas = $DB->get_records('block_helpai_schemas', [
             'courseid' => $params['courseid'],
-        ], '', 'cmid, id, timecreated');
+        ], '', 'cmid, id, timecreated, contenthash');
 
         $result = [];
         foreach ($pdfs as $pdf) {
-            $hasschema = isset($schemas[$pdf['cmid']]);
+            $schema = $schemas[$pdf['cmid']] ?? null;
+            $hasschema = $schema && !empty($schema->contenthash) && $schema->contenthash === $pdf['contenthash'];
             $result[] = [
                 'cmid' => $pdf['cmid'],
                 'name' => $pdf['name'],
                 'filename' => $pdf['filename'],
                 'hasschema' => $hasschema,
-                'schematimecreated' => $hasschema ? $schemas[$pdf['cmid']]->timecreated : 0,
+                'schematimecreated' => $hasschema ? $schema->timecreated : 0,
             ];
         }
 

@@ -92,7 +92,7 @@ class get_history extends external_api {
             'history' => new external_multiple_structure(
                 new external_single_structure([
                     'role' => new external_value(PARAM_TEXT, 'Message role (user or assistant)'),
-                    'message' => new external_value(PARAM_TEXT, 'Message content'),
+                    'message' => new external_value(PARAM_RAW, 'Message content'),
                     'timecreated' => new external_value(PARAM_INT, 'Timestamp'),
                 ])
             ),

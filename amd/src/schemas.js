@@ -31,16 +31,18 @@ import ModalEvents from 'core/modal_events';
 let courseid = 0;
 let userid = 0;
 let requirepolicy = false;
+let canregenerate = false;
 
 /**
  * Initialize the schemas interface.
  *
- * @param {Object} config Configuration object with courseid, contextid, userid and requirepolicy
+ * @param {Object} config Configuration object with courseid, contextid, userid, requirepolicy and canregenerate
  */
 export const init = (config) => {
     courseid = parseInt(config.courseid, 10);
     userid = parseInt(config.userid, 10) || 0;
     requirepolicy = Boolean(config.requirepolicy);
+    canregenerate = Boolean(config.canregenerate);
 
     // Set up tab switching.
     setupTabSwitching();
@@ -164,14 +166,16 @@ const renderPdfsList = (pdfs) => {
             });
             pdfActions.appendChild(viewButton);
 
-            // Regenerate button.
-            const regenButton = document.createElement('button');
-            regenButton.className = 'btn btn-sm btn-secondary';
-            regenButton.textContent = M.util.get_string('regenerate_schema', 'block_helpai');
-            regenButton.addEventListener('click', () => {
-                generateSchema(pdf.cmid, pdf.name);
-            });
-            pdfActions.appendChild(regenButton);
+            // Forced regeneration is limited to teachers and managers.
+            if (canregenerate) {
+                const regenButton = document.createElement('button');
+                regenButton.className = 'btn btn-sm btn-secondary';
+                regenButton.textContent = M.util.get_string('regenerate_schema', 'block_helpai');
+                regenButton.addEventListener('click', () => {
+                    generateSchema(pdf.cmid, pdf.name, false, true);
+                });
+                pdfActions.appendChild(regenButton);
+            }
         } else {
             // Generate schema button.
             const generateButton = document.createElement('button');
@@ -228,8 +232,9 @@ const ensurePolicyAccepted = async() => {
  * @param {number} cmid Course module ID
  * @param {string} pdfname PDF name
  * @param {boolean} policyretry Whether this is the single retry after a policy error.
+ * @param {boolean} regenerate Whether to force regeneration of an existing schema.
  */
-const generateSchema = async(cmid, pdfname, policyretry = false) => {
+const generateSchema = async(cmid, pdfname, policyretry = false, regenerate = false) => {
     const policyok = await ensurePolicyAccepted();
     if (!policyok) {
         Notification.addNotification({
@@ -256,6 +261,7 @@ const generateSchema = async(cmid, pdfname, policyretry = false) => {
         args: {
             courseid: courseid,
             cmid: cmid,
+            regenerate: Boolean(regenerate),
         },
     }])[0].then((response) => {
         // Remove loading indicator.
@@ -273,7 +279,7 @@ const generateSchema = async(cmid, pdfname, policyretry = false) => {
                 loadPdfsList();
             }, 500);
         } else if (!policyretry && response.error === M.util.get_string('aiusernotaccepted', 'block_helpai')) {
-            generateSchema(cmid, pdfname, true);
+            generateSchema(cmid, pdfname, true, regenerate);
         } else {
             Notification.addNotification({
                 message: response.error || M.util.get_string('schema_generation_failed', 'block_helpai'),

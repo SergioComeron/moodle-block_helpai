@@ -136,9 +136,10 @@ class core_ai_client {
             );
             $response = $manager->process_action($action);
         } catch (\Throwable $e) {
+            debugging('HelpAI core_ai generate_text failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
             return [
                 'success' => false,
-                'message' => get_string('aierror', 'block_helpai') . ': ' . $e->getMessage(),
+                'message' => get_string('aierror', 'block_helpai'),
             ];
         }
 
@@ -147,12 +148,10 @@ class core_ai_client {
             if ($detail === '' && method_exists($response, 'get_error')) {
                 $detail = trim((string)$response->get_error());
             }
-            if ($detail === '') {
-                $detail = get_string('noprovideravailable', 'block_helpai');
-            }
+            debugging('HelpAI core_ai provider error: ' . $detail, DEBUG_DEVELOPER);
             return [
                 'success' => false,
-                'message' => get_string('aierror', 'block_helpai') . ': ' . $detail,
+                'message' => get_string('aierror', 'block_helpai'),
             ];
         }
 
@@ -213,9 +212,10 @@ class core_ai_client {
                 ];
             }
         } catch (\Throwable $e) {
+            debugging('HelpAI core_ai request gate failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
             return [
                 'success' => false,
-                'message' => get_string('aierror', 'block_helpai') . ': ' . $e->getMessage(),
+                'message' => get_string('aierror', 'block_helpai'),
             ];
         }
 
