@@ -23,6 +23,7 @@
 
 import Ajax from 'core/ajax';
 import Notification from 'core/notification';
+import {getStrings} from 'core/str';
 import Policy from 'core_ai/policy';
 import PolicyModal from 'core_ai/policymodal';
 import CustomEvents from 'core/custom_interaction_events';
@@ -31,27 +32,29 @@ import ModalEvents from 'core/modal_events';
 let courseid = 0;
 let userid = 0;
 let requirepolicy = false;
+let canregenerate = false;
+let strings = {};
+let pdfsLoaded = false;
 
 /**
  * Initialize the schemas interface.
  *
- * @param {Object} config Configuration object with courseid, contextid, userid and requirepolicy
+ * @param {Object} config Configuration object with courseid, contextid, userid, requirepolicy and canregenerate
  */
-export const init = (config) => {
+export const init = async(config) => {
     courseid = parseInt(config.courseid, 10);
     userid = parseInt(config.userid, 10) || 0;
     requirepolicy = Boolean(config.requirepolicy);
+    canregenerate = Boolean(config.canregenerate);
 
-    // Set up tab switching.
+    await loadStrings();
     setupTabSwitching();
 
-    // Load PDFs list when schemas tab is visible.
     const schemasSection = document.querySelector('[data-section="schemas"]');
     if (schemasSection && schemasSection.classList.contains('active')) {
         loadPdfsList();
     }
 
-    // Set up close button for schema viewer.
     const closeButton = document.getElementById('block-helpai-close-schema');
     if (closeButton) {
         closeButton.addEventListener('click', () => {
@@ -61,36 +64,111 @@ export const init = (config) => {
 };
 
 /**
+ * Load localised strings used by the schemas UI.
+ *
+ * @return {Promise<void>}
+ */
+const loadStrings = async() => {
+    const keys = [
+        'aiusernotaccepted',
+        'errorloadingpdfs',
+        'generate_schema',
+        'generated_on',
+        'generating_schema',
+        'loading_pdfs',
+        'no_pdfs_in_course',
+        'regenerate_schema',
+        'schema_for',
+        'schema_generation_failed',
+        'view_schema',
+    ];
+    const values = await getStrings(keys.map((key) => ({key, component: 'block_helpai'})));
+    keys.forEach((key, index) => {
+        strings[key] = values[index];
+    });
+};
+
+/**
+ * Replace a container's children with a single status element.
+ *
+ * @param {HTMLElement} container Target container.
+ * @param {string} className Status class name.
+ * @param {string} text Status text.
+ */
+const setStatus = (container, className, text) => {
+    container.replaceChildren();
+    const status = document.createElement('div');
+    status.className = className;
+    status.textContent = text;
+    container.appendChild(status);
+};
+
+/**
+ * Activate a tab and its panel.
+ *
+ * @param {HTMLElement} tab Tab button to activate.
+ */
+const activateTab = (tab) => {
+    const tabs = document.querySelectorAll('.block-helpai-tab');
+    tabs.forEach((item) => {
+        const selected = item === tab;
+        item.classList.toggle('active', selected);
+        item.setAttribute('aria-selected', selected ? 'true' : 'false');
+        item.setAttribute('tabindex', selected ? '0' : '-1');
+    });
+
+    const targetTab = tab.dataset.tab;
+    const sections = document.querySelectorAll('.block-helpai-section');
+    sections.forEach((section) => {
+        const active = section.dataset.section === targetTab;
+        section.classList.toggle('active', active);
+        section.hidden = !active;
+    });
+
+    if (targetTab === 'schemas' && !pdfsLoaded) {
+        loadPdfsList();
+    }
+};
+
+/**
  * Set up tab switching functionality.
  */
 const setupTabSwitching = () => {
-    const tabs = document.querySelectorAll('.block-helpai-tab');
+    const tablist = document.querySelector('.block-helpai-tabs');
+    const tabs = Array.from(document.querySelectorAll('.block-helpai-tab'));
 
     tabs.forEach((tab) => {
         tab.addEventListener('click', () => {
-            const targetTab = tab.dataset.tab;
-
-            // Remove active class from all tabs.
-            tabs.forEach((t) => t.classList.remove('active'));
-
-            // Add active class to clicked tab.
-            tab.classList.add('active');
-
-            // Hide all sections.
-            const sections = document.querySelectorAll('.block-helpai-section');
-            sections.forEach((section) => section.classList.remove('active'));
-
-            // Show target section.
-            const targetSection = document.querySelector(`[data-section="${targetTab}"]`);
-            if (targetSection) {
-                targetSection.classList.add('active');
-
-                // Load PDFs if switching to schemas tab.
-                if (targetTab === 'schemas') {
-                    loadPdfsList();
-                }
-            }
+            activateTab(tab);
         });
+    });
+
+    if (!tablist) {
+        return;
+    }
+
+    tablist.addEventListener('keydown', (event) => {
+        const currentIndex = tabs.indexOf(document.activeElement);
+        if (currentIndex < 0) {
+            return;
+        }
+
+        let nextIndex = currentIndex;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+            nextIndex = (currentIndex + 1) % tabs.length;
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+            nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        } else if (event.key === 'Home') {
+            nextIndex = 0;
+        } else if (event.key === 'End') {
+            nextIndex = tabs.length - 1;
+        } else {
+            return;
+        }
+
+        event.preventDefault();
+        tabs[nextIndex].focus();
+        activateTab(tabs[nextIndex]);
     });
 };
 
@@ -103,8 +181,7 @@ const loadPdfsList = () => {
         return;
     }
 
-    listContainer.innerHTML = '<div class="block-helpai-loading">' +
-        M.util.get_string('loading_pdfs', 'block_helpai') + '</div>';
+    setStatus(listContainer, 'block-helpai-loading', strings.loading_pdfs);
 
     Ajax.call([{
         methodname: 'block_helpai_get_course_pdfs',
@@ -112,15 +189,16 @@ const loadPdfsList = () => {
             courseid: courseid,
         },
     }])[0].then((response) => {
+        pdfsLoaded = true;
         if (response.pdfs && response.pdfs.length > 0) {
             renderPdfsList(response.pdfs);
         } else {
-            listContainer.innerHTML = '<div class="block-helpai-no-pdfs">' +
-                M.util.get_string('no_pdfs_in_course', 'block_helpai') + '</div>';
+            setStatus(listContainer, 'block-helpai-no-pdfs', strings.no_pdfs_in_course);
         }
         return true;
     }).catch((error) => {
-        listContainer.innerHTML = '<div class="block-helpai-error">Error loading PDFs</div>';
+        pdfsLoaded = false;
+        setStatus(listContainer, 'block-helpai-error', strings.errorloadingpdfs);
         Notification.exception(error);
     });
 };
@@ -132,51 +210,50 @@ const loadPdfsList = () => {
  */
 const renderPdfsList = (pdfs) => {
     const listContainer = document.getElementById('block-helpai-schemas-list');
-    listContainer.innerHTML = '';
+    listContainer.replaceChildren();
 
     pdfs.forEach((pdf) => {
         const pdfItem = document.createElement('div');
         pdfItem.className = 'block-helpai-pdf-item';
 
-        // PDF name.
         const pdfName = document.createElement('div');
         pdfName.className = 'block-helpai-pdf-name';
         pdfName.textContent = pdf.name;
         pdfItem.appendChild(pdfName);
 
-        // PDF filename (smaller).
         const pdfFilename = document.createElement('div');
         pdfFilename.className = 'block-helpai-pdf-filename';
         pdfFilename.textContent = pdf.filename;
         pdfItem.appendChild(pdfFilename);
 
-        // Actions.
         const pdfActions = document.createElement('div');
         pdfActions.className = 'block-helpai-pdf-actions';
 
         if (pdf.hasschema) {
-            // View schema button.
             const viewButton = document.createElement('button');
+            viewButton.type = 'button';
             viewButton.className = 'btn btn-sm btn-primary';
-            viewButton.textContent = M.util.get_string('view_schema', 'block_helpai');
+            viewButton.textContent = strings.view_schema;
             viewButton.addEventListener('click', () => {
                 viewSchema(pdf.cmid, pdf.name);
             });
             pdfActions.appendChild(viewButton);
 
-            // Regenerate button.
-            const regenButton = document.createElement('button');
-            regenButton.className = 'btn btn-sm btn-secondary';
-            regenButton.textContent = M.util.get_string('regenerate_schema', 'block_helpai');
-            regenButton.addEventListener('click', () => {
-                generateSchema(pdf.cmid, pdf.name);
-            });
-            pdfActions.appendChild(regenButton);
+            if (canregenerate) {
+                const regenButton = document.createElement('button');
+                regenButton.type = 'button';
+                regenButton.className = 'btn btn-sm btn-secondary';
+                regenButton.textContent = strings.regenerate_schema;
+                regenButton.addEventListener('click', () => {
+                    generateSchema(pdf.cmid, pdf.name, false, true);
+                });
+                pdfActions.appendChild(regenButton);
+            }
         } else {
-            // Generate schema button.
             const generateButton = document.createElement('button');
+            generateButton.type = 'button';
             generateButton.className = 'btn btn-sm btn-primary';
-            generateButton.textContent = M.util.get_string('generate_schema', 'block_helpai');
+            generateButton.textContent = strings.generate_schema;
             generateButton.addEventListener('click', () => {
                 generateSchema(pdf.cmid, pdf.name);
             });
@@ -228,12 +305,13 @@ const ensurePolicyAccepted = async() => {
  * @param {number} cmid Course module ID
  * @param {string} pdfname PDF name
  * @param {boolean} policyretry Whether this is the single retry after a policy error.
+ * @param {boolean} regenerate Whether to force regeneration of an existing schema.
  */
-const generateSchema = async(cmid, pdfname, policyretry = false) => {
+const generateSchema = async(cmid, pdfname, policyretry = false, regenerate = false) => {
     const policyok = await ensurePolicyAccepted();
     if (!policyok) {
         Notification.addNotification({
-            message: M.util.get_string('aiusernotaccepted', 'block_helpai'),
+            message: strings.aiusernotaccepted,
             type: 'error',
         });
         return;
@@ -241,14 +319,15 @@ const generateSchema = async(cmid, pdfname, policyretry = false) => {
 
     const listContainer = document.getElementById('block-helpai-schemas-list');
 
-    // Show loading indicator.
     const loadingDiv = document.createElement('div');
     loadingDiv.className = 'block-helpai-generating';
     loadingDiv.id = 'generating-' + cmid;
-    loadingDiv.innerHTML = '<strong>' + pdfname + '</strong><br>' +
-        M.util.get_string('generating_schema', 'block_helpai');
+    const loadingName = document.createElement('strong');
+    loadingName.textContent = pdfname;
+    loadingDiv.appendChild(loadingName);
+    loadingDiv.appendChild(document.createElement('br'));
+    loadingDiv.appendChild(document.createTextNode(strings.generating_schema));
 
-    // Insert at top of list.
     listContainer.insertBefore(loadingDiv, listContainer.firstChild);
 
     Ajax.call([{
@@ -256,33 +335,30 @@ const generateSchema = async(cmid, pdfname, policyretry = false) => {
         args: {
             courseid: courseid,
             cmid: cmid,
+            regenerate: Boolean(regenerate),
         },
     }])[0].then((response) => {
-        // Remove loading indicator.
         const loadingElement = document.getElementById('generating-' + cmid);
         if (loadingElement) {
             loadingElement.remove();
         }
 
         if (response.success) {
-            // Show the schema.
             displaySchema(pdfname, response.outline, response.timecreated);
 
-            // Reload PDFs list to update status.
             setTimeout(() => {
                 loadPdfsList();
             }, 500);
-        } else if (!policyretry && response.error === M.util.get_string('aiusernotaccepted', 'block_helpai')) {
-            generateSchema(cmid, pdfname, true);
+        } else if (!policyretry && response.error === strings.aiusernotaccepted) {
+            generateSchema(cmid, pdfname, true, regenerate);
         } else {
             Notification.addNotification({
-                message: response.error || M.util.get_string('schema_generation_failed', 'block_helpai'),
+                message: response.error || strings.schema_generation_failed,
                 type: 'error',
             });
         }
         return true;
     }).catch((error) => {
-        // Remove loading indicator.
         const loadingElement = document.getElementById('generating-' + cmid);
         if (loadingElement) {
             loadingElement.remove();
@@ -309,7 +385,7 @@ const viewSchema = (cmid, pdfname) => {
             displaySchema(pdfname, response.outline, response.timecreated);
         } else {
             Notification.addNotification({
-                message: M.util.get_string('schema_generation_failed', 'block_helpai'),
+                message: strings.schema_generation_failed,
                 type: 'error',
             });
         }
@@ -337,20 +413,19 @@ const displaySchema = (pdfname, outline, timecreated) => {
         return;
     }
 
-    // Set title.
-    titleElement.textContent = M.util.get_string('schema_for', 'block_helpai').replace('{$a}', pdfname);
+    titleElement.textContent = strings.schema_for.replace('{$a}', pdfname);
 
-    // Set date.
     const date = new Date(timecreated * 1000);
     const dateString = date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
-    dateElement.textContent = M.util.get_string('generated_on', 'block_helpai').replace('{$a}', dateString);
+    dateElement.textContent = strings.generated_on.replace('{$a}', dateString);
 
-    // Set content - convert markdown to HTML.
+    // Outline HTML is produced from escaped markdown.
     contentElement.innerHTML = formatMarkdown(outline);
 
-    // Hide list and show viewer.
-    listContainer.style.display = 'none';
-    viewer.style.display = 'block';
+    listContainer.classList.add('d-none');
+    listContainer.hidden = true;
+    viewer.classList.remove('d-none');
+    viewer.hidden = false;
 };
 
 /**
@@ -361,8 +436,10 @@ const closeSchemaViewer = () => {
     const listContainer = document.getElementById('block-helpai-schemas-list');
 
     if (viewer && listContainer) {
-        viewer.style.display = 'none';
-        listContainer.style.display = 'block';
+        viewer.classList.add('d-none');
+        viewer.hidden = true;
+        listContainer.classList.remove('d-none');
+        listContainer.hidden = false;
     }
 };
 
@@ -373,7 +450,6 @@ const closeSchemaViewer = () => {
  * @return {string} HTML formatted text
  */
 const formatMarkdown = (text) => {
-    // Escape HTML first.
     let formatted = text
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -381,7 +457,6 @@ const formatMarkdown = (text) => {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 
-    // Process line by line.
     const lines = formatted.split('\n');
     const output = [];
     let inList = false;
@@ -390,7 +465,6 @@ const formatMarkdown = (text) => {
     for (let i = 0; i < lines.length; i++) {
         let line = lines[i];
 
-        // Headers.
         if (line.match(/^###\s+/)) {
             if (inList) {
                 output.push(`</${listType}>`);
@@ -409,9 +483,7 @@ const formatMarkdown = (text) => {
                 inList = false;
             }
             line = '<h3>' + line.replace(/^#\s+/, '') + '</h3>';
-        }
-        // Numbered lists.
-        else if (line.match(/^\d+\.\s+/)) {
+        } else if (line.match(/^\d+\.\s+/)) {
             if (!inList || listType !== 'ol') {
                 if (inList) {
                     output.push(`</${listType}>`);
@@ -421,9 +493,7 @@ const formatMarkdown = (text) => {
                 listType = 'ol';
             }
             line = '<li>' + line.replace(/^\d+\.\s+/, '') + '</li>';
-        }
-        // Bullet lists.
-        else if (line.match(/^[-*]\s+/)) {
+        } else if (line.match(/^[-*]\s+/)) {
             if (!inList || listType !== 'ul') {
                 if (inList) {
                     output.push(`</${listType}>`);
@@ -433,18 +503,14 @@ const formatMarkdown = (text) => {
                 listType = 'ul';
             }
             line = '<li>' + line.replace(/^[-*]\s+/, '') + '</li>';
-        }
-        // Empty lines.
-        else if (line.trim() === '') {
+        } else if (line.trim() === '') {
             if (inList) {
                 output.push(`</${listType}>`);
                 inList = false;
                 listType = null;
             }
             line = '<br>';
-        }
-        // Regular paragraph.
-        else if (line.trim() !== '') {
+        } else if (line.trim() !== '') {
             if (inList) {
                 output.push(`</${listType}>`);
                 inList = false;
@@ -456,14 +522,12 @@ const formatMarkdown = (text) => {
         output.push(line);
     }
 
-    // Close any open list.
     if (inList) {
         output.push(`</${listType}>`);
     }
 
     formatted = output.join('\n');
 
-    // Bold and italic.
     formatted = formatted.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
     formatted = formatted.replace(/__([^_]+?)__/g, '<strong>$1</strong>');
     formatted = formatted.replace(/\*([^*<]+?)\*/g, '<em>$1</em>');

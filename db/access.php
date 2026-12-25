@@ -46,7 +46,8 @@ $capabilities = [
     ],
 
     'block/helpai:askquestion' => [
-        'captype' => 'read',
+        'riskbitmask' => RISK_SPAM,
+        'captype' => 'write',
         'contextlevel' => CONTEXT_COURSE,
         'archetypes' => [
             'student' => CAP_ALLOW,

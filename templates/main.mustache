@@ -1,0 +1,99 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template block_helpai/main
+
+    HelpAI block chat and PDF schemas interface.
+
+    Classes required for JS:
+    * .block-helpai-tab
+    * .block-helpai-section
+    * .block-helpai-quick-action
+
+    Context variables required for this template:
+    * uniqid
+    * chatlabel
+    * schemaslabel
+
+    Example context (json):
+    {
+        "uniqid": "helpai-1",
+        "chatlabel": "Chat",
+        "schemaslabel": "Schemas",
+        "tablistlabel": "HelpAI",
+        "canviewhistory": false,
+        "reporturl": "",
+        "viewquestionlog": "Question log",
+        "clearhistory": "Clear history",
+        "quickactionslabel": "Suggested questions:",
+        "quickactions": [{"text": "What topics are covered?", "question": "What topics are covered?"}],
+        "loadoldermessages": "Load older messages",
+        "welcomemessage": "Hello!",
+        "questionlabel": "Your question",
+        "askquestion": "Ask your question...",
+        "send": "Send",
+        "schemasdescription": "Generate structured outlines.",
+        "loadingpdfs": "Loading PDFs...",
+        "closeschema": "Close schema"
+    }
+}}
+<div class="block-helpai-container" data-region="helpai-{{uniqid}}">
+    <ul class="nav nav-tabs more-nav nav-fill block-helpai-tabs" role="tablist" aria-label="{{tablistlabel}}">
+        <li class="nav-item" role="presentation">
+            <button type="button"
+                    class="nav-link active block-helpai-tab"
+                    id="{{uniqid}}-tab-chat"
+                    data-tab="chat"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="{{uniqid}}-panel-chat"
+                    tabindex="0">
+                {{chatlabel}}
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button type="button"
+                    class="nav-link block-helpai-tab"
+                    id="{{uniqid}}-tab-schemas"
+                    data-tab="schemas"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="{{uniqid}}-panel-schemas"
+                    tabindex="-1">
+                {{schemaslabel}}
+            </button>
+        </li>
+    </ul>
+
+    <div class="block-helpai-tab-content">
+        <div class="block-helpai-section active"
+             id="{{uniqid}}-panel-chat"
+             data-section="chat"
+             role="tabpanel"
+             aria-labelledby="{{uniqid}}-tab-chat">
+            {{> block_helpai/chat }}
+        </div>
+        <div class="block-helpai-section"
+             id="{{uniqid}}-panel-schemas"
+             data-section="schemas"
+             role="tabpanel"
+             aria-labelledby="{{uniqid}}-tab-schemas"
+             hidden>
+            {{> block_helpai/schemas }}
+        </div>
+    </div>
+</div>

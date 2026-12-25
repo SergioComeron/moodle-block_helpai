@@ -126,13 +126,14 @@ final class ai_handler_test extends \advanced_testcase {
         $this->assertGreaterThan(0, $pdfs[0]['fileid']);
 
         $messages = ai_handler::build_direct_ai_messages('quién descubrió America?', $pdfs, $pdfs, true);
-        $parts = $messages[1]['content'];
+        $parts = $messages[0]['content'];
         $files = array_values(array_filter($parts, static function ($part) {
             return ($part['type'] ?? '') === 'file';
         }));
         $this->assertCount(1, $files);
         $this->assertSame('conquista_america.pdf', $files[0]['file']['filename']);
         $this->assertStringContainsString('quién descubrió America?', $parts[count($parts) - 1]['text']);
+        $this->assertSame('system', $messages[1]['role']);
     }
 
     /**
@@ -167,7 +168,10 @@ final class ai_handler_test extends \advanced_testcase {
 
         $built = ai_handler::build_schema_messages($pdfs[0], true);
         $this->assertTrue($built['usable']);
-        $parts = $built['messages'][1]['content'];
+        $this->assertSame('system', $built['messages'][1]['role']);
+        $this->assertStringContainsString('same language as the document', $built['messages'][1]['content']);
+        $this->assertStringNotContainsString('Eres un asistente', $built['messages'][1]['content']);
+        $parts = $built['messages'][0]['content'];
         $files = array_values(array_filter($parts, static function ($part) {
             return ($part['type'] ?? '') === 'file';
         }));

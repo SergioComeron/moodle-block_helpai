@@ -68,9 +68,10 @@ class question_log {
     }
 
     /**
-     * Count questions asked today by this user in this course.
+     * Count successful or refused asks today by this user in this course.
      *
-     * Limit-hit rows are excluded so a blocked retry does not inflate the count.
+     * Errors, missing-PDF replies, policy failures, and limit-hit rows do not
+     * consume the daily allowance.
      *
      * @param int $userid User ID.
      * @param int $courseid Course ID.
@@ -84,14 +85,27 @@ class question_log {
         return $DB->count_records_select(
             'block_helpai_questions',
             'userid = :userid AND courseid = :courseid AND timecreated >= :startofday
-             AND outcome <> :limithit',
+             AND outcome IN (:answered, :refused)',
             [
                 'userid' => $userid,
                 'courseid' => $courseid,
                 'startofday' => $startofday,
-                'limithit' => self::OUTCOME_LIMIT_HIT,
+                'answered' => self::OUTCOME_ANSWERED,
+                'refused' => self::OUTCOME_REFUSED,
             ]
         );
+    }
+
+    /**
+     * Acquire the per-user daily-limit lock for this course.
+     *
+     * @param int $userid User ID.
+     * @param int $courseid Course ID.
+     * @return \core\lock\lock|false
+     */
+    public static function acquire_daily_lock($userid, $courseid) {
+        $factory = \core\lock\lock_config::get_lock_factory('block_helpai');
+        return $factory->get_lock('daily:' . (int)$userid . ':' . (int)$courseid, 95);
     }
 
     /**

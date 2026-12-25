@@ -31,6 +31,9 @@ class pdf_indexer {
     /**
      * Index all PDFs in a course.
      *
+     * Cache rows are keyed by (courseid, cmid). A changed contenthash replaces
+     * the previous extract for that module.
+     *
      * @param int $courseid Course ID.
      * @return array Statistics about indexing.
      */
@@ -42,23 +45,25 @@ class pdf_indexer {
         ];
 
         $pdfs = pdf_processor::get_course_pdfs($courseid);
+        $seen = [];
 
         foreach ($pdfs as $pdf) {
+            $seen[(int)$pdf['cmid']] = true;
             try {
-                if (self::is_pdf_indexed($pdf['contenthash'])) {
+                if (self::is_pdf_indexed($courseid, $pdf['cmid'], $pdf['contenthash'])) {
                     $stats['skipped']++;
                     continue;
                 }
 
-                $text = pdf_processor::extract_pdf_text($pdf['contenthash']);
+                $text = pdf_processor::extract_pdf_text($pdf);
 
                 if (empty($text) || $text === get_string('pdftextnotavailable', 'block_helpai')) {
                     $stats['errors']++;
                     continue;
                 }
 
-                self::cache_pdf_content($courseid, $pdf, $text);
-                self::index_pdf_content($pdf['contenthash'], $text);
+                $cacheid = self::cache_pdf_content($courseid, $pdf, $text);
+                self::index_pdf_content($cacheid, $text);
 
                 $stats['indexed']++;
             } catch (\Exception $e) {
@@ -67,23 +72,31 @@ class pdf_indexer {
             }
         }
 
+        self::purge_missing_modules($courseid, array_keys($seen));
+
         return $stats;
     }
 
     /**
-     * Check if a PDF is already indexed.
+     * Check if a course module PDF is already indexed with this content hash.
      *
+     * @param int $courseid Course ID.
+     * @param int $cmid Course module ID.
      * @param string $contenthash File content hash.
      * @return bool True if indexed.
      */
-    public static function is_pdf_indexed($contenthash) {
+    public static function is_pdf_indexed($courseid, $cmid, $contenthash) {
         global $DB;
 
-        return $DB->record_exists('block_helpai_pdf_cache', ['contenthash' => $contenthash]);
+        return $DB->record_exists('block_helpai_pdf_cache', [
+            'courseid' => $courseid,
+            'cmid' => $cmid,
+            'contenthash' => $contenthash,
+        ]);
     }
 
     /**
-     * Cache PDF content in database.
+     * Cache PDF content in database, replacing any previous row for this module.
      *
      * @param int $courseid Course ID.
      * @param array $pdf PDF information.
@@ -93,6 +106,11 @@ class pdf_indexer {
     private static function cache_pdf_content($courseid, $pdf, $text) {
         global $DB;
 
+        $existing = $DB->get_record('block_helpai_pdf_cache', [
+            'courseid' => $courseid,
+            'cmid' => $pdf['cmid'],
+        ]);
+
         $record = new \stdClass();
         $record->courseid = $courseid;
         $record->cmid = $pdf['cmid'];
@@ -101,24 +119,29 @@ class pdf_indexer {
         $record->pdfname = $pdf['name'];
         $record->content = $text;
         $record->filesize = $pdf['filesize'];
-        $record->timecreated = time();
         $record->timemodified = time();
 
-        return $DB->insert_record('block_helpai_pdf_cache', $record);
+        if ($existing) {
+            $record->id = $existing->id;
+            $DB->update_record('block_helpai_pdf_cache', $record);
+            $DB->delete_records('block_helpai_pdf_index', ['cacheid' => $existing->id]);
+            return (int)$existing->id;
+        }
+
+        $record->timecreated = time();
+        return (int)$DB->insert_record('block_helpai_pdf_cache', $record);
     }
 
     /**
      * Index PDF content for searching.
      *
-     * @param string $contenthash File content hash.
+     * @param int $cacheid Cache row id.
      * @param string $text Text content to index.
      */
-    private static function index_pdf_content($contenthash, $text) {
+    private static function index_pdf_content($cacheid, $text) {
         global $DB;
 
-        // Get cache ID.
-        $cache = $DB->get_record('block_helpai_pdf_cache', ['contenthash' => $contenthash], 'id');
-        if (!$cache) {
+        if (!$cacheid) {
             return;
         }
 
@@ -139,7 +162,7 @@ class pdf_indexer {
         $records = [];
         foreach ($wordfreq as $word => $freq) {
             $record = new \stdClass();
-            $record->cacheid = $cache->id;
+            $record->cacheid = $cacheid;
             $record->word = $word;
             $record->frequency = $freq;
             $records[] = $record;
@@ -161,7 +184,7 @@ class pdf_indexer {
         $text = \core_text::strtolower($text);
 
         // Remove special characters, keep only letters, numbers, and spaces.
-        $text = preg_replace('/[^a-z0-9\s\u00C0-\u00FF]/u', ' ', $text);
+        $text = preg_replace('/[^a-z0-9\s\x{00C0}-\x{00FF}]/u', ' ', $text);
 
         // Split by whitespace.
         $words = preg_split('/\s+/', $text, -1, PREG_SPLIT_NO_EMPTY);
@@ -228,24 +251,48 @@ class pdf_indexer {
     }
 
     /**
-     * Clear cache for a specific PDF.
+     * Clear cache, index, and schema for a specific PDF content hash in one course.
      *
+     * @param int $courseid Course ID.
      * @param string $contenthash File content hash.
      */
-    public static function clear_pdf_cache($contenthash) {
+    public static function clear_pdf_cache($courseid, $contenthash) {
         global $DB;
 
-        $cache = $DB->get_record('block_helpai_pdf_cache', ['contenthash' => $contenthash]);
-        if ($cache) {
-            // Delete index entries.
-            $DB->delete_records('block_helpai_pdf_index', ['cacheid' => $cache->id]);
-            // Delete cache entry.
-            $DB->delete_records('block_helpai_pdf_cache', ['id' => $cache->id]);
+        $caches = $DB->get_records('block_helpai_pdf_cache', [
+            'courseid' => $courseid,
+            'contenthash' => $contenthash,
+        ]);
+        foreach ($caches as $cache) {
+            self::invalidate_cmid($courseid, (int)$cache->cmid);
         }
     }
 
     /**
-     * Clear all cache for a course.
+     * Drop cache, index, and schema rows for one course module.
+     *
+     * @param int $courseid Course ID.
+     * @param int $cmid Course module ID.
+     */
+    public static function invalidate_cmid($courseid, $cmid) {
+        global $DB;
+
+        $cache = $DB->get_record('block_helpai_pdf_cache', [
+            'courseid' => $courseid,
+            'cmid' => $cmid,
+        ]);
+        if ($cache) {
+            $DB->delete_records('block_helpai_pdf_index', ['cacheid' => $cache->id]);
+            $DB->delete_records('block_helpai_pdf_cache', ['id' => $cache->id]);
+        }
+        $DB->delete_records('block_helpai_schemas', [
+            'courseid' => $courseid,
+            'cmid' => $cmid,
+        ]);
+    }
+
+    /**
+     * Clear all cache, index, and schema rows for a course.
      *
      * @param int $courseid Course ID.
      */
@@ -257,5 +304,24 @@ class pdf_indexer {
             $DB->delete_records('block_helpai_pdf_index', ['cacheid' => $cache->id]);
         }
         $DB->delete_records('block_helpai_pdf_cache', ['courseid' => $courseid]);
+        $DB->delete_records('block_helpai_schemas', ['courseid' => $courseid]);
+    }
+
+    /**
+     * Remove cache rows whose course modules are no longer PDFs in the course.
+     *
+     * @param int $courseid Course ID.
+     * @param array $currentcmids Course-module IDs that still have a PDF.
+     */
+    private static function purge_missing_modules($courseid, array $currentcmids) {
+        global $DB;
+
+        $caches = $DB->get_records('block_helpai_pdf_cache', ['courseid' => $courseid], '', 'id, cmid');
+        $keep = array_flip(array_map('intval', $currentcmids));
+        foreach ($caches as $cache) {
+            if (!isset($keep[(int)$cache->cmid])) {
+                self::invalidate_cmid($courseid, (int)$cache->cmid);
+            }
+        }
     }
 }

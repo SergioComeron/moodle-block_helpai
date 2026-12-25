@@ -34,6 +34,12 @@ use core_external\external_multiple_structure;
  * External service to get chat history.
  */
 class get_history extends external_api {
+    /** Default number of recent messages returned when limit is omitted. */
+    const DEFAULT_LIMIT = 20;
+
+    /** Hard cap for a single history page. */
+    const MAX_LIMIT = 100;
+
     /**
      * Returns description of method parameters.
      *
@@ -42,33 +48,72 @@ class get_history extends external_api {
     public static function execute_parameters() {
         return new external_function_parameters([
             'courseid' => new external_value(PARAM_INT, 'Course ID'),
+            'limit' => new external_value(
+                PARAM_INT,
+                'Maximum number of recent messages to return',
+                VALUE_DEFAULT,
+                self::DEFAULT_LIMIT
+            ),
+            'offset' => new external_value(
+                PARAM_INT,
+                'Number of newer messages to skip when loading older pages',
+                VALUE_DEFAULT,
+                0
+            ),
         ]);
     }
 
     /**
      * Get chat history for the current user in a course.
      *
+     * Messages are returned in chronological order. Offset 0 is the most
+     * recent page so the UI can load older turns on demand.
+     *
      * @param int $courseid Course ID.
+     * @param int $limit Maximum messages to return.
+     * @param int $offset Number of newer messages to skip.
      * @return array History data.
      */
-    public static function execute($courseid) {
+    public static function execute($courseid, $limit = self::DEFAULT_LIMIT, $offset = 0) {
         global $USER, $DB;
 
         // Validate parameters.
         $params = self::validate_parameters(self::execute_parameters(), [
             'courseid' => $courseid,
+            'limit' => $limit,
+            'offset' => $offset,
         ]);
+
+        $limit = (int)$params['limit'];
+        if ($limit < 1) {
+            $limit = self::DEFAULT_LIMIT;
+        }
+        if ($limit > self::MAX_LIMIT) {
+            $limit = self::MAX_LIMIT;
+        }
+        $offset = max(0, (int)$params['offset']);
 
         // Check capabilities.
         $context = \context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('block/helpai:askquestion', $context);
 
-        // Get history for this user and course.
-        $history = $DB->get_records('block_helpai_history', [
+        $conditions = [
             'userid' => $USER->id,
             'courseid' => $params['courseid'],
-        ], 'timecreated ASC');
+        ];
+        $total = $DB->count_records('block_helpai_history', $conditions);
+
+        // Fetch newest first, then reverse so the page is chronological.
+        $history = $DB->get_records(
+            'block_helpai_history',
+            $conditions,
+            'timecreated DESC, id DESC',
+            '*',
+            $offset,
+            $limit
+        );
+        $history = array_reverse($history);
 
         $result = [];
         foreach ($history as $record) {
@@ -79,7 +124,10 @@ class get_history extends external_api {
             ];
         }
 
-        return ['history' => $result];
+        return [
+            'history' => $result,
+            'hasmore' => ($offset + count($result)) < $total,
+        ];
     }
 
     /**
@@ -92,10 +140,11 @@ class get_history extends external_api {
             'history' => new external_multiple_structure(
                 new external_single_structure([
                     'role' => new external_value(PARAM_TEXT, 'Message role (user or assistant)'),
-                    'message' => new external_value(PARAM_TEXT, 'Message content'),
+                    'message' => new external_value(PARAM_RAW, 'Message content'),
                     'timecreated' => new external_value(PARAM_INT, 'Timestamp'),
                 ])
             ),
+            'hasmore' => new external_value(PARAM_BOOL, 'Whether older messages remain'),
         ]);
     }
 }

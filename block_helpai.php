@@ -62,6 +62,16 @@ class block_helpai extends block_base {
             return $this->content;
         }
 
+        if (!isloggedin() || isguestuser()) {
+            $this->content->text = get_string('loginrequired', 'block_helpai');
+            return $this->content;
+        }
+
+        if (!has_capability('block/helpai:askquestion', $context)) {
+            $this->content->text = get_string('noaskpermission', 'block_helpai');
+            return $this->content;
+        }
+
         // Get courseid from context.
         $courseid = $context->instanceid;
 
@@ -71,189 +81,22 @@ class block_helpai extends block_base {
             'blockinstanceid' => (int)$this->instance->id,
             'userid' => (int)$USER->id,
             'requirepolicy' => \block_helpai\ai_handler::uses_core_ai(),
+            'canregenerate' => has_capability('block/helpai:viewhistory', $context),
+            'uniqid' => 'helpai-' . (int)$this->instance->id,
         ];
-        $this->page->requires->strings_for_js([
-            'aiusernotaccepted',
-            'confirmclearhistory',
-            'generate_schema',
-            'generated_on',
-            'generating_schema',
-            'historycleared',
-            'loading_pdfs',
-            'no_pdfs_in_course',
-            'regenerate_schema',
-            'schema_for',
-            'schema_generation_failed',
-            'view_schema',
-        ], 'block_helpai');
 
         // Initialize JavaScript modules.
         $this->page->requires->js_call_amd('block_helpai/chat', 'init', [$jsconfig]);
-
         $this->page->requires->js_call_amd('block_helpai/schemas', 'init', [$jsconfig]);
 
-        // Build the tabbed interface.
-        $this->content->text = $this->get_tabbed_interface();
+        $renderable = new \block_helpai\output\main(
+            (int)$courseid,
+            (int)$this->instance->id,
+            has_capability('block/helpai:viewhistory', $context)
+        );
+        $this->content->text = $this->page->get_renderer('block_helpai')->render($renderable);
 
         return $this->content;
-    }
-
-    /**
-     * Get the tabbed interface HTML.
-     *
-     * @return string HTML content.
-     */
-    private function get_tabbed_interface() {
-        $html = html_writer::start_div('block-helpai-container');
-
-        // Tab navigation.
-        $html .= html_writer::start_div('block-helpai-tabs');
-        $html .= html_writer::tag('button', get_string('chat', 'block_helpai'), [
-            'class' => 'block-helpai-tab active',
-            'data-tab' => 'chat',
-        ]);
-        $html .= html_writer::tag('button', get_string('schemas', 'block_helpai'), [
-            'class' => 'block-helpai-tab',
-            'data-tab' => 'schemas',
-        ]);
-        $html .= html_writer::end_div();
-
-        // Tab content containers.
-        $html .= html_writer::start_div('block-helpai-tab-content');
-
-        // Chat section.
-        $html .= html_writer::start_div('block-helpai-section active', ['data-section' => 'chat']);
-        $html .= $this->get_chat_section($this->page->context->instanceid);
-        $html .= html_writer::end_div();
-
-        // Schemas section.
-        $html .= html_writer::start_div('block-helpai-section', ['data-section' => 'schemas']);
-        $html .= $this->get_schemas_section();
-        $html .= html_writer::end_div();
-
-        $html .= html_writer::end_div();
-
-        $html .= html_writer::end_div();
-
-        return $html;
-    }
-
-    /**
-     * Get the chat section HTML.
-     *
-     * @param int $courseid Course ID.
-     * @return string HTML content.
-     */
-    private function get_chat_section($courseid) {
-        $html = '';
-
-        $coursecontext = \context_course::instance($courseid);
-
-        // Header: teacher report link (if allowed) and clear-history button.
-        $html .= html_writer::start_div('block-helpai-header');
-        if (has_capability('block/helpai:viewhistory', $coursecontext)) {
-            $reporturl = new \moodle_url('/blocks/helpai/report.php', ['id' => $courseid]);
-            $html .= html_writer::link($reporturl, get_string('viewquestionlog', 'block_helpai'), [
-                'class' => 'btn btn-sm btn-secondary block-helpai-report-link',
-            ]);
-        }
-        $html .= html_writer::start_div('block-helpai-header-actions');
-        $html .= html_writer::tag('button', get_string('clearhistory', 'block_helpai'), [
-            'id' => 'block-helpai-clear',
-            'class' => 'btn btn-sm btn-secondary block-helpai-clear',
-            'title' => get_string('clearhistory', 'block_helpai'),
-        ]);
-        $html .= html_writer::end_div();
-        $html .= html_writer::end_div();
-
-        // Quick actions area.
-        $html .= html_writer::start_div('block-helpai-quick-actions');
-        $html .= html_writer::div(get_string('quickactions', 'block_helpai'), 'block-helpai-quick-actions-title');
-
-        // Quick action buttons.
-        $quickactions = [
-            get_string('quickaction1', 'block_helpai'),
-            get_string('quickaction2', 'block_helpai'),
-            get_string('quickaction3', 'block_helpai'),
-        ];
-
-        foreach ($quickactions as $action) {
-            $html .= html_writer::tag('button', $action, [
-                'class' => 'btn btn-sm btn-outline-primary block-helpai-quick-action',
-                'data-question' => $action,
-            ]);
-        }
-        $html .= html_writer::end_div();
-
-        // Messages area.
-        $html .= html_writer::start_div('block-helpai-messages', ['id' => 'block-helpai-messages']);
-        $html .= html_writer::div(
-            get_string('welcomemessage', 'block_helpai'),
-            'block-helpai-welcome'
-        );
-        $html .= html_writer::end_div();
-
-        // Input area.
-        $html .= html_writer::start_div('block-helpai-input-container');
-        $html .= html_writer::tag('textarea', '', [
-            'id' => 'block-helpai-input',
-            'class' => 'block-helpai-input',
-            'placeholder' => get_string('askquestion', 'block_helpai'),
-            'rows' => 2,
-        ]);
-        $html .= html_writer::tag('button', get_string('send', 'block_helpai'), [
-            'id' => 'block-helpai-send',
-            'class' => 'btn btn-primary block-helpai-send',
-        ]);
-        $html .= html_writer::end_div();
-
-        return $html;
-    }
-
-    /**
-     * Get the schemas section HTML.
-     *
-     * @return string HTML content.
-     */
-    private function get_schemas_section() {
-        $html = '';
-
-        // Description.
-        $html .= html_writer::div(
-            get_string('schemas_description', 'block_helpai'),
-            'block-helpai-schemas-description'
-        );
-
-        // PDFs list container.
-        $html .= html_writer::start_div('block-helpai-schemas-list', ['id' => 'block-helpai-schemas-list']);
-        $html .= html_writer::div(get_string('loading_pdfs', 'block_helpai'), 'block-helpai-loading');
-        $html .= html_writer::end_div();
-
-        // Schema viewer (hidden by default).
-        $html .= html_writer::start_div('block-helpai-schema-viewer', [
-            'id' => 'block-helpai-schema-viewer',
-            'style' => 'display: none;',
-        ]);
-
-        // Schema header.
-        $html .= html_writer::start_div('block-helpai-schema-header');
-        $html .= html_writer::tag('h4', '', ['id' => 'block-helpai-schema-title']);
-        $html .= html_writer::tag('div', '', [
-            'id' => 'block-helpai-schema-date',
-            'class' => 'block-helpai-schema-date',
-        ]);
-        $html .= html_writer::tag('button', get_string('close_schema', 'block_helpai'), [
-            'id' => 'block-helpai-close-schema',
-            'class' => 'btn btn-sm btn-secondary',
-        ]);
-        $html .= html_writer::end_div();
-
-        // Schema content.
-        $html .= html_writer::div('', 'block-helpai-schema-content', ['id' => 'block-helpai-schema-content']);
-
-        $html .= html_writer::end_div();
-
-        return $html;
     }
 
     /**

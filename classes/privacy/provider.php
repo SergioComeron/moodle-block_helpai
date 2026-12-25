@@ -200,8 +200,10 @@ class provider implements
             return;
         }
 
-        $DB->delete_records('block_helpai_history', ['courseid' => $context->instanceid]);
-        $DB->delete_records('block_helpai_questions', ['courseid' => $context->instanceid]);
+        $courseid = (int)$context->instanceid;
+        $DB->delete_records('block_helpai_history', ['courseid' => $courseid]);
+        $DB->delete_records('block_helpai_questions', ['courseid' => $courseid]);
+        \block_helpai\pdf_indexer::clear_course_cache($courseid);
     }
 
     /**

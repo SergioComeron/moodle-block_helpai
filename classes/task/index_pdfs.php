@@ -48,16 +48,18 @@ class index_pdfs extends \core\task\scheduled_task {
 
         mtrace('Starting PDF indexing task...');
 
-        // Get all courses that have PDF resources.
+        // Only courses that actually have a HelpAI block instance.
         $sql = "SELECT DISTINCT c.id, c.fullname
                 FROM {course} c
-                INNER JOIN {course_modules} cm ON cm.course = c.id
-                INNER JOIN {modules} m ON m.id = cm.module
-                INNER JOIN {resource} r ON r.id = cm.instance
-                WHERE m.name = 'resource'
+                INNER JOIN {context} ctx ON ctx.instanceid = c.id AND ctx.contextlevel = :coursecontext
+                INNER JOIN {block_instances} bi ON bi.parentcontextid = ctx.id
+                WHERE bi.blockname = :blockname
                 AND c.id > 1";
 
-        $courses = $DB->get_records_sql($sql);
+        $courses = $DB->get_records_sql($sql, [
+            'coursecontext' => CONTEXT_COURSE,
+            'blockname' => 'helpai',
+        ]);
 
         $totalindexed = 0;
         $totalerrors = 0;
