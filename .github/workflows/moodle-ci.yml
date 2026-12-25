@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - dev
   pull_request:
   workflow_dispatch:
 
@@ -29,16 +30,38 @@ jobs:
           - 3306:3306
         options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval 10s --health-timeout 5s --health-retries 3
 
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 3
+
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.3']
-        moodle-branch:
-          - MOODLE_405_STABLE
-          - MOODLE_500_STABLE
-          - MOODLE_502_STABLE
-          - MOODLE_503_STABLE
-        database: [mariadb]
+        include:
+          - php: '8.3'
+            moodle-branch: MOODLE_405_STABLE
+            database: mariadb
+          - php: '8.3'
+            moodle-branch: MOODLE_500_STABLE
+            database: mariadb
+          - php: '8.3'
+            moodle-branch: MOODLE_502_STABLE
+            database: mariadb
+          - php: '8.3'
+            moodle-branch: MOODLE_503_STABLE
+            database: mariadb
+          - php: '8.3'
+            moodle-branch: MOODLE_405_STABLE
+            database: pgsql
+          - php: '8.3'
+            moodle-branch: MOODLE_503_STABLE
+            database: pgsql
 
     steps:
       - name: Check out repository code
@@ -51,6 +74,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          extensions: mbstring, intl, soap, zip, gd, xml, curl, mysqli, pdo_mysql, pgsql, pdo_pgsql
           ini-values: max_input_vars=5000, opcache.enable_cli=1, opcache.jit=disable
           coverage: none
 
@@ -83,6 +107,14 @@ jobs:
       - name: Check upgrade savepoints
         if: ${{ !cancelled() }}
         run: moodle-plugin-ci savepoints
+
+      - name: Mustache Lint
+        if: ${{ !cancelled() && matrix.database == 'mariadb' && matrix.moodle-branch == 'MOODLE_405_STABLE' }}
+        run: moodle-plugin-ci mustache
+
+      - name: Grunt AMD
+        if: ${{ !cancelled() && matrix.database == 'mariadb' && matrix.moodle-branch == 'MOODLE_405_STABLE' }}
+        run: moodle-plugin-ci grunt -t amd
 
       - name: PHPUnit tests
         if: ${{ !cancelled() }}
