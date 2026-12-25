@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Read plugin release
+        id: plugin
+        run: |
+          set -euo pipefail
+          RELEASE=$(sed -n "s/.*\$plugin->release[[:space:]]*=[[:space:]]*'\([^']*\)'.*/\1/p" version.php | head -n 1)
+          if [ -z "$RELEASE" ]; then
+            echo "Could not read \$plugin->release from version.php" >&2
+            exit 1
+          fi
+          echo "release=${RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "zip=block_helpai-v${RELEASE}.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether tag or GitHub Release already exists
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plugin.outputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG_EXISTS=false
+          RELEASE_EXISTS=false
+          if git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
+            TAG_EXISTS=true
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
+          fi
+          echo "tag_exists=${TAG_EXISTS}" >> "$GITHUB_OUTPUT"
+          echo "release_exists=${RELEASE_EXISTS}" >> "$GITHUB_OUTPUT"
+          if [ "$TAG_EXISTS" = true ] && [ "$RELEASE_EXISTS" = true ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Tag and release ${TAG} already exist; nothing to publish."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Moodle-installable ZIP
+        if: steps.existing.outputs.skip != 'true'
+        env:
+          ZIP_NAME: ${{ steps.plugin.outputs.zip }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip rsync
+          STAGE=$(mktemp -d)
+          mkdir -p "${STAGE}/helpai"
+          rsync -a \
+            --exclude '.git*' \
+            --exclude '.github/' \
+            --exclude 'docs/' \
+            --exclude 'tests/' \
+            --exclude 'AGENTS.md' \
+            --exclude 'CLAUDE.md' \
+            --exclude 'phpcs.xml' \
+            --exclude 'phpcs.xml.dist' \
+            --exclude 'phpunit.xml' \
+            --exclude 'phpunit.xml.dist' \
+            --exclude '.moodle-plugin-ci.yml' \
+            --exclude '.gitignore' \
+            --exclude '.gitattributes' \
+            ./ "${STAGE}/helpai/"
+          (
+            cd "${STAGE}"
+            zip -r "${GITHUB_WORKSPACE}/${ZIP_NAME}" helpai
+          )
+          echo "Built ${ZIP_NAME}"
+          unzip -l "${ZIP_NAME}" | head -n 40
+          TOPLEVEL=$(zipinfo -1 "${ZIP_NAME}" | awk -F/ 'NF {print $1}' | sort -u)
+          if [ "$TOPLEVEL" != "helpai" ]; then
+            echo "ZIP top-level directory must be helpai/, found: ${TOPLEVEL}" >&2
+            exit 1
+          fi
+
+      - name: Create tag and GitHub Release
+        if: steps.existing.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plugin.outputs.tag }}
+          ZIP_NAME: ${{ steps.plugin.outputs.zip }}
+          RELEASE: ${{ steps.plugin.outputs.release }}
+          TAG_EXISTS: ${{ steps.existing.outputs.tag_exists }}
+        run: |
+          set -euo pipefail
+          if [ "$TAG_EXISTS" != true ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${TAG}" -m "block_helpai ${RELEASE}"
+            git push origin "refs/tags/${TAG}"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ZIP_NAME}" --clobber
+          else
+            gh release create "${TAG}" "${ZIP_NAME}" \
+              --title "block_helpai v${RELEASE}" \
+              --generate-notes \
+              --verify-tag
+          fi
